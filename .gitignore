@@ -1,0 +1,78 @@
+# OS files
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Editors and IDEs
+.idea/
+.vscode/
+*.iml
+*.ipr
+*.iws
+
+# Logs
+*.log
+logs/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Environment and local config
+.env
+.env.*
+!.env.example
+application-local.yml
+application-*.local.yml
+
+# Node / Vite frontend
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+frontend/.cache/
+frontend/coverage/
+
+# Java / Maven backend
+backend/target/
+backend/.mvn/wrapper/maven-wrapper.jar
+.m2/
+target/
+
+# Runtime data and local databases
+data/
+backend/data/
+*.db
+*.sqlite
+*.sqlite3
+*.h2.db
+*.mv.db
+
+# Generated reports and temporary artifacts
+reports/
+tmp/
+temp/
+*.tmp
+*.bak
+
+# Test and coverage artifacts
+coverage/
+.nyc_output/
+surefire-reports/
+failsafe-reports/
+
+# Packaged archives
+*.jar
+*.war
+*.ear
+*.zip
+*.tar
+*.tar.gz
+*.rar
+
+# Local media uploads
+uploads/
+media/
+backend/uploads/
+backend/media/
+frontend/public/uploads/
+frontend/public/media/

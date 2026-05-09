@@ -1,0 +1,30 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: personalized-tour-system
+  datasource:
+    url: jdbc:sqlite:./data/tour.db
+    driver-class-name: org.sqlite.JDBC
+  sql:
+    init:
+      mode: never
+
+app:
+  cors:
+    allowed-origin-patterns: "http://localhost:5173,http://127.0.0.1:5173,http://192.168.*.*:5173,http://10.*.*.*:5173,http://172.16.*.*:5173,http://172.17.*.*:5173,http://172.18.*.*:5173,http://172.19.*.*:5173,http://172.20.*.*:5173,http://172.21.*.*:5173,http://172.22.*.*:5173,http://172.23.*.*:5173,http://172.24.*.*:5173,http://172.25.*.*:5173,http://172.26.*.*:5173,http://172.27.*.*:5173,http://172.28.*.*:5173,http://172.29.*.*:5173,http://172.30.*.*:5173,http://172.31.*.*:5173"
+  map:
+    tile-url: "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+    attribution: "&copy; OpenStreetMap contributors"
+    search-provider: "Nominatim"
+    issue-report-url: "https://www.openstreetmap.org/fixthemap"
+    center-name: "北京邮电大学沙河校区"
+    center-lat: 40.15608
+    center-lon: 116.28333
+    default-zoom: 14
+    search-url: "https://nominatim.openstreetmap.org/search"
+    overpass-url: "https://overpass-api.de/api/interpreter"
+    osrm-route-url: "https://router.project-osrm.org/route/v1/foot"
+    graph-radius-meters: 1000
+    user-agent: "codex-tour-course-design/1.0 (student project)"
