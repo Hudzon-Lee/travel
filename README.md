@@ -33,12 +33,40 @@
 
 ## 启动
 
+真实地图、地点搜索、美食 POI 和路线规划使用高德地图 API。启动后端前请配置：
+
+```bash
+set AMAP_WEB_SERVICE_KEY=你的高德Web服务Key
+set AMAP_JS_API_KEY=你的高德JSAPIKey
+set AMAP_SECURITY_JS_CODE=你的高德安全密钥
+```
+
+AI 日记使用本地 n8n 串联 DeepSeek 文案模型和 DashScope/Qwen 图片模型。请在 `backend/.env` 填写：
+
+```bash
+N8N_AI_DIARY_WEBHOOK_URL=http://localhost:5678/webhook/ai-diary
+N8N_AI_DIARY_AUTH_TOKEN=
+DEEPSEEK_API_KEY=你的DeepSeek API Key
+DASHSCOPE_API_KEY=你的阿里云百炼 DashScope API Key
+```
+
 ### 后端
 
 ```bash
 cd backend
 mvn spring-boot:run
 ```
+
+### 本地 n8n
+
+```bash
+cd backend/n8n
+npm install
+npm run import:ai-diary
+npm run dev
+```
+
+打开 `http://localhost:5678`，激活 `AI Diary - DeepSeek Copy + Qwen Images` 工作流。
 
 ### 前端
 

@@ -22,6 +22,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 @Component
@@ -38,8 +40,10 @@ public class DataStore {
     private final Map<String, List<Edge>> adjacency = new HashMap<>();
     private final Map<String, Set<String>> invertedDiaryIndex = new HashMap<>();
     private final Map<String, String> namedNodes = new LinkedHashMap<>();
+    private final Map<String, Diary> diaryTitleIndex = new HashMap<>();
     private final Map<String, GeoPoint> nodeGeoPoints = new LinkedHashMap<>();
     private TrieNode spotTrie = new TrieNode();
+    private static final Pattern TRAILING_NUMBER = Pattern.compile("(\\d+)$");
 
     public DataStore(OsmCampusGraphService osmCampusGraphService, SqliteStorageService sqliteStorageService) {
         this.osmCampusGraphService = osmCampusGraphService;
@@ -67,8 +71,10 @@ public class DataStore {
         refreshFacilitiesWithCampusData();
         refreshFoodStoresWithCampusData();
         ensureCampusNpcContent();
+        cleanupDemoDiaries();
         rebuildSpotTrie();
         rebuildDiaryIndex();
+        rebuildDiaryTitleIndex();
     }
 
     private void seedInitialData() {
@@ -355,23 +361,7 @@ public class DataStore {
     }
 
     private void seedDiaries() {
-        String[] destinations = {"东区", "西区", "南区", "北区"};
-        String[] interests = {"摄影", "美食", "建筑", "徒步", "亲子"};
-        for (int i = 0; i < 24; i++) {
-            String destination = destinations[i % destinations.length];
-            String interest = interests[i % interests.length];
-            diaries.add(new Diary(
-                    "D" + i,
-                    destination + interest + "旅行日记" + (i + 1),
-                    destination,
-                    "用户" + ((i % 10) + 1),
-                    "今天在" + destination + "体验了很多精彩内容，包含" + interest + "、路线规划、设施查询和打卡分享，适合课程设计演示。",
-                    List.of("/media/demo-" + i + ".jpg", "/media/demo-" + i + ".mp4"),
-                    80 + (i % 20),
-                    4.1 + ((i % 7) * 0.1),
-                    List.of(interest, destinations[(i + 1) % destinations.length])
-            ));
-        }
+        // 真实日记由用户发布或由 ensureRealDestinationDiaries 补齐，不再生成东区/西区等演示日记。
     }
 
     public List<Spot> spots() {
@@ -404,6 +394,10 @@ public class DataStore {
 
     public Map<String, Set<String>> invertedDiaryIndex() {
         return invertedDiaryIndex;
+    }
+
+    public Map<String, Diary> diaryTitleIndex() {
+        return diaryTitleIndex;
     }
 
     public void rebuildDiaryIndex() {
@@ -486,6 +480,7 @@ public class DataStore {
         diaries.add(0, diary);
         sqliteStorageService.insertDiary(diary);
         rebuildDiaryIndex();
+        rebuildDiaryTitleIndex();
         return diary;
     }
 
@@ -495,6 +490,7 @@ public class DataStore {
                 diaries.set(i, updated);
                 sqliteStorageService.updateDiary(updated);
                 rebuildDiaryIndex();
+                rebuildDiaryTitleIndex();
                 return updated;
             }
         }
@@ -506,8 +502,59 @@ public class DataStore {
         if (removed) {
             sqliteStorageService.deleteDiary(diaryId);
             rebuildDiaryIndex();
+            rebuildDiaryTitleIndex();
         }
         return removed;
+    }
+
+    public Diary incrementDiaryView(String diaryId) {
+        for (int i = 0; i < diaries.size(); i++) {
+            Diary current = diaries.get(i);
+            if (current.id().equals(diaryId)) {
+                Diary updated = new Diary(
+                        current.id(),
+                        current.title(),
+                        current.destination(),
+                        current.author(),
+                        current.content(),
+                        current.media(),
+                        current.popularity() + 1,
+                        current.rating(),
+                        current.interests(),
+                        current.ratingCount(),
+                        current.originalBytes(),
+                        current.compressedBytes()
+                );
+                return updateDiary(updated);
+            }
+        }
+        throw new IllegalArgumentException("日记不存在: " + diaryId);
+    }
+
+    public Diary rateDiary(String diaryId, double score) {
+        for (int i = 0; i < diaries.size(); i++) {
+            Diary current = diaries.get(i);
+            if (current.id().equals(diaryId)) {
+                int nextCount = Math.max(current.ratingCount(), 1) + 1;
+                double nextRating = (current.rating() * Math.max(current.ratingCount(), 1) + score) / nextCount;
+                Diary updated = new Diary(
+                        current.id(),
+                        current.title(),
+                        current.destination(),
+                        current.author(),
+                        current.content(),
+                        current.media(),
+                        current.popularity(),
+                        Math.round(nextRating * 10.0) / 10.0,
+                        current.interests(),
+                        nextCount,
+                        current.originalBytes(),
+                        current.compressedBytes()
+                );
+                return updateDiary(updated);
+            }
+        }
+        throw new IllegalArgumentException("日记不存在: " + diaryId);
     }
 
     public String nextUserId() {
@@ -533,7 +580,7 @@ public class DataStore {
     }
 
     private List<Facility> buildCampusFacilities() {
-        return List.of(
+        List<Facility> result = new ArrayList<>(List.of(
                 buildFacility("CF1", "图书馆", "学习空间", "图书馆"),
                 buildFacility("CF2", "公共教学楼", "教学楼", "公共教学楼"),
                 buildFacility("CF3", "学生活动中心", "活动中心", "学生活动中心"),
@@ -546,7 +593,24 @@ public class DataStore {
                 buildFacility("CF10", "信息楼S1", "教学楼", "信息楼S1"),
                 buildFacility("CF11", "校园超市", "生活服务", "S2宿舍区", "学生活动中心"),
                 buildFacility("CF12", "南门访客服务点", "校门", "北京邮电大学沙河校区-南门", "南门", "小南门")
-        );
+        ));
+        String[] categories = {"卫生间", "超市", "餐厅", "校医院", "停车场", "咖啡店", "游客中心", "充电站", "ATM", "纪念品店", "学习空间", "交通"};
+        List<String> nodeIds = orderedNodeIds();
+        int index = 0;
+        while (result.size() < 60) {
+            String category = categories[index % categories.length];
+            String nodeId = nodeIds.get((index * 5 + 3) % nodeIds.size());
+            GraphNode node = graphNodes.get(nodeId);
+            result.add(new Facility(
+                    "CFX" + index,
+                    category + "服务点" + (index + 1),
+                    category,
+                    nodeId,
+                    node.coordinate()
+            ));
+            index++;
+        }
+        return result;
     }
 
     private Facility buildFacility(String id, String name, String category, String... nodeCandidates) {
@@ -557,6 +621,14 @@ public class DataStore {
     }
 
     private void ensureCampusNpcContent() {
+        ensureUserExists(
+                "testuser",
+                "testuser",
+                "testuser@example.com",
+                "游客",
+                List.of("校园", "美食"),
+                "新注册用户"
+        );
         ensureUserExists(
                 "campus_momo",
                 "Momo学姐",
@@ -679,6 +751,24 @@ public class DataStore {
         }
     }
 
+    private void cleanupDemoDiaries() {
+        List<String> demoDiaryIds = diaries.stream()
+                .filter(this::isDemoDiary)
+                .map(Diary::id)
+                .toList();
+        demoDiaryIds.forEach(this::deleteDiary);
+    }
+
+    private boolean isDemoDiary(Diary diary) {
+        if (diary.id().startsWith("D_BUPT_")) {
+            return true;
+        }
+        if (diary.content().contains("适合课程设计演示")) {
+            return true;
+        }
+        return diary.media().stream().anyMatch(item -> item.startsWith("/media/demo-") || item.startsWith("/media/bupt-"));
+    }
+
     private List<FoodStore> buildCampusFoodStores() {
         return List.of(
                 buildFoodStore("FD1", "必胜客(隆兴购物广场店)", "隆兴购物广场", "西式简餐", List.of("商圈", "聚餐", "披萨"), 90, 4.7, "沙河站", "沙河地铁站"),
@@ -742,6 +832,13 @@ public class DataStore {
         }
     }
 
+    private void rebuildDiaryTitleIndex() {
+        diaryTitleIndex.clear();
+        for (Diary diary : diaries) {
+            diaryTitleIndex.put(diary.title().toLowerCase(Locale.ROOT), diary);
+        }
+    }
+
     private List<String> orderedNodeIds() {
         return graphNodes.values().stream()
                 .sorted(Comparator.comparingInt((GraphNode node) -> plannerPriority(node.type())).thenComparing(GraphNode::name))
@@ -762,9 +859,9 @@ public class DataStore {
 
     private int nextNumericSuffix(List<String> ids) {
         return ids.stream()
-                .map(id -> id.replaceAll("^[A-Za-z]+", ""))
-                .filter(value -> !value.isBlank())
-                .mapToInt(Integer::parseInt)
+                .map(TRAILING_NUMBER::matcher)
+                .filter(Matcher::find)
+                .mapToInt(match -> Integer.parseInt(match.group(1)))
                 .max()
                 .orElse(0) + 1;
     }

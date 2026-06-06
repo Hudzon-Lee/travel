@@ -1,5 +1,7 @@
 server:
   port: 8080
+  error:
+    include-message: always
 
 spring:
   application:
@@ -13,7 +15,7 @@ spring:
 
 app:
   cors:
-    allowed-origin-patterns: "http://localhost:5173,http://127.0.0.1:5173,http://192.168.*.*:5173,http://10.*.*.*:5173,http://172.16.*.*:5173,http://172.17.*.*:5173,http://172.18.*.*:5173,http://172.19.*.*:5173,http://172.20.*.*:5173,http://172.21.*.*:5173,http://172.22.*.*:5173,http://172.23.*.*:5173,http://172.24.*.*:5173,http://172.25.*.*:5173,http://172.26.*.*:5173,http://172.27.*.*:5173,http://172.28.*.*:5173,http://172.29.*.*:5173,http://172.30.*.*:5173,http://172.31.*.*:5173"
+    allowed-origin-patterns: "http://localhost:*,http://127.0.0.1:*,http://192.168.*.*:*,http://10.*.*.*:*,http://172.16.*.*:*,http://172.17.*.*:*,http://172.18.*.*:*,http://172.19.*.*:*,http://172.20.*.*:*,http://172.21.*.*:*,http://172.22.*.*:*,http://172.23.*.*:*,http://172.24.*.*:*,http://172.25.*.*:*,http://172.26.*.*:*,http://172.27.*.*:*,http://172.28.*.*:*,http://172.29.*.*:*,http://172.30.*.*:*,http://172.31.*.*:*"
   map:
     tile-url: "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
     attribution: "&copy; OpenStreetMap contributors"
@@ -28,3 +30,17 @@ app:
     osrm-route-url: "https://router.project-osrm.org/route/v1/foot"
     graph-radius-meters: 1000
     user-agent: "codex-tour-course-design/1.0 (student project)"
+  amap:
+    web-service-key: "${AMAP_WEB_SERVICE_KEY:}"
+    js-api-key: "${AMAP_JS_API_KEY:}"
+    security-js-code: "${AMAP_SECURITY_JS_CODE:}"
+    base-url: "https://restapi.amap.com/v3"
+    route-base-url: "https://restapi.amap.com/v5"
+  ai:
+    diary:
+      n8n-webhook-url: "${N8N_AI_DIARY_WEBHOOK_URL:}"
+      n8n-auth-token: "${N8N_AI_DIARY_AUTH_TOKEN:}"
+      deepseek-api-key: "${DEEPSEEK_API_KEY:}"
+      dashscope-api-key: "${DASHSCOPE_API_KEY:}"
+  internal:
+    graph-radius-meters: 900

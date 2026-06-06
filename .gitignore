@@ -22,15 +22,19 @@ pnpm-debug.log*
 .env
 .env.*
 !.env.example
+backend/.env
 application-local.yml
 application-*.local.yml
 
 # Node / Vite frontend
+node_modules/
 frontend/node_modules/
 frontend/dist/
 frontend/.vite/
 frontend/.cache/
 frontend/coverage/
+backend/n8n/node_modules/
+backend/n8n/.n8n/
 
 # Java / Maven backend
 backend/target/

@@ -1,0 +1,63 @@
+{
+  "name": "AI Diary - DeepSeek Copy + Qwen Images",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "ai-diary",
+        "responseMode": "lastNode",
+        "responseData": "firstEntryJson",
+        "options": {}
+      },
+      "id": "f4d77d3e-44ad-48fb-938c-4f9e9a18c2ef",
+      "name": "AI Diary Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "ai-diary"
+    },
+    {
+      "parameters": {
+        "jsCode": "const input = $input.first().json;\nconst body = input.body ?? input;\n\nconst deepseekKey = String(body.deepseekApiKey || '').trim();\nconst dashscopeKey = String(body.dashscopeApiKey || '').trim();\nif (!deepseekKey) throw new Error('Missing DEEPSEEK_API_KEY');\n\nconst topic = String(body.topic || '').trim();\nconst targetAudience = String(body.targetAudience || '').trim();\nconst tone = String(body.tone || '轻松治愈').trim();\nconst publishScenario = String(body.publishScenario || '小红书').trim();\nconst imageCount = Math.max(0, Math.min(Number(body.imageCount || 0), 8));\nif (!topic || !targetAudience) throw new Error('topic and targetAudience are required');\nif (imageCount > 0 && !dashscopeKey) throw new Error('Missing DASHSCOPE_API_KEY');\n\nfunction stripJsonFence(text) {\n  return String(text || '').replace(/^```(?:json)?\\s*/i, '').replace(/```$/i, '').trim();\n}\n\nfunction parseDraft(text) {\n  const raw = stripJsonFence(text);\n  try {\n    return JSON.parse(raw);\n  } catch (error) {\n    const start = raw.indexOf('{');\n    const end = raw.lastIndexOf('}');\n    if (start >= 0 && end > start) return JSON.parse(raw.slice(start, end + 1));\n    throw error;\n  }\n}\n\nfunction normalizeDraft(draft) {\n  const paragraphs = Array.isArray(draft.paragraphs) ? draft.paragraphs : Array.isArray(draft.sections) ? draft.sections : [];\n  return {\n    title: String(draft.title || '').trim(),\n    summary: String(draft.summary || '').trim(),\n    tags: Array.isArray(draft.tags) ? draft.tags.map(String).filter(Boolean).slice(0, 8) : [],\n    coverImagePrompt: String(draft.coverImagePrompt || draft.cover_image_prompt || draft.coverPrompt || '').trim(),\n    coverImageUrl: String(draft.coverImageUrl || draft.cover_image_url || '').trim(),\n    paragraphs: paragraphs.map((item) => ({\n      heading: String(item.heading || item.title || '').trim(),\n      text: String(item.text || item.content || '').trim(),\n      imagePrompt: String(item.imagePrompt || item.image_prompt || item.prompt || '').trim(),\n      imageUrl: String(item.imageUrl || item.image_url || item.url || '').trim(),\n    })).filter((item) => item.heading || item.text),\n  };\n}\n\nasync function callDeepSeek() {\n  const json = await helpers.httpRequest({\n    method: 'POST',\n    url: 'https://api.deepseek.com/chat/completions',\n    headers: {\n      Authorization: `Bearer ${deepseekKey}`,\n      'Content-Type': 'application/json',\n    },\n    body: {\n      model: body.deepseekModel || 'deepseek-chat',\n      response_format: { type: 'json_object' },\n      messages: [\n        {\n          role: 'system',\n          content: '你是旅游内容编辑。只输出严格 JSON，不要 Markdown。正文要适合中文用户发布。',\n        },\n        {\n          role: 'user',\n          content: `请生成一篇结构化旅游日记草稿。\\n内容主题：${topic}\\n目标受众：${targetAudience}\\n内容语气：${tone}\\n发布场景：${publishScenario}\\n配图数量：${imageCount}\\n\\nJSON 字段必须包含：title, summary, tags, coverImagePrompt, paragraphs。paragraphs 每项包含 heading, text, imagePrompt。段落数量与配图数量尽量匹配，至少 3 段。图片提示词要适合真实摄影风格，不要包含文字水印。`,\n        },\n      ],\n      temperature: 0.8,\n    },\n    json: true,\n    timeout: 120000,\n  });\n  return normalizeDraft(parseDraft(json.choices?.[0]?.message?.content || '{}'));\n}\n\nfunction imageUrlFrom(data) {\n  const candidates = [\n    data?.output?.choices?.[0]?.message?.content?.find?.((item) => item.image)?.image,\n    data?.output?.choices?.[0]?.message?.content?.find?.((item) => item.image_url)?.image_url,\n    data?.output?.results?.[0]?.url,\n    data?.output?.results?.[0]?.image_url,\n    data?.output?.url,\n    data?.output?.image_url,\n    data?.url,\n    data?.image_url,\n  ];\n  return candidates.find((value) => typeof value === 'string' && value.trim()) || '';\n}\n\nasync function pollDashScopeTask(taskId) {\n  for (let i = 0; i < 30; i += 1) {\n    await new Promise((resolve) => setTimeout(resolve, 2000));\n    const json = await helpers.httpRequest({\n      method: 'GET',\n      url: `https://dashscope.aliyuncs.com/api/v1/tasks/${taskId}`,\n      headers: { Authorization: `Bearer ${dashscopeKey}` },\n      json: true,\n      timeout: 30000,\n    });\n    const status = json.output?.task_status || json.output?.status || '';\n    const url = imageUrlFrom(json);\n    if (url) return url;\n    if (['FAILED', 'CANCELED', 'UNKNOWN'].includes(status)) throw new Error(`DashScope task failed: ${JSON.stringify(json)}`);\n  }\n  return '';\n}\n\nasync function generateImage(prompt) {\n  if (!prompt) return '';\n  const json = await helpers.httpRequest({\n    method: 'POST',\n    url: 'https://dashscope.aliyuncs.com/api/v1/services/aigc/multimodal-generation/generation',\n    headers: {\n      Authorization: `Bearer ${dashscopeKey}`,\n      'Content-Type': 'application/json',\n    },\n    body: {\n      model: body.qwenImageModel || 'qwen-image',\n      input: {\n        messages: [\n          {\n            role: 'user',\n            content: [{ text: prompt }],\n          },\n        ],\n      },\n      parameters: {\n        size: body.qwenImageSize || '1024*1024',\n      },\n    },\n    json: true,\n    timeout: 120000,\n  });\n  const directUrl = imageUrlFrom(json);\n  if (directUrl) return directUrl;\n  const taskId = json.output?.task_id || json.task_id;\n  return taskId ? await pollDashScopeTask(taskId) : '';\n}\n\nconst draft = await callDeepSeek();\nconst prompts = [draft.coverImagePrompt, ...draft.paragraphs.map((item) => item.imagePrompt)].filter(Boolean).slice(0, imageCount);\nconst urls = [];\nfor (const prompt of prompts) {\n  urls.push(await generateImage(prompt));\n}\n\ndraft.coverImageUrl = urls.shift() || draft.coverImageUrl || '';\ndraft.paragraphs = draft.paragraphs.map((paragraph, index) => ({\n  ...paragraph,\n  imageUrl: urls[index] || paragraph.imageUrl || '',\n}));\n\nreturn [{ json: draft }];"
+      },
+      "id": "cc664fb6-7070-4a6b-bb83-bbfef9f1eab3",
+      "name": "Generate Draft and Images",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        280,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "AI Diary Webhook": {
+      "main": [
+        [
+          {
+            "node": "Generate Draft and Images",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate Draft and Images": {
+      "main": [
+        []
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "active": true,
+  "versionId": "c6f248ad-7092-49c8-807a-bc1b2b87f001",
+  "meta": {
+    "templateCredsSetupCompleted": true
+  },
+  "tags": []
+}

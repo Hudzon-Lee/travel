@@ -9,16 +9,23 @@ async function request(path, options = {}) {
     ...options
   })
 
+  const contentType = response.headers.get('content-type') || ''
+  const isJson = contentType.includes('application/json')
+  const payload = isJson ? await response.json() : null
+
   if (!response.ok) {
-    throw new Error(`API request failed: ${response.status} ${response.statusText}`)
+    const detail = payload?.message || payload?.error || response.statusText
+    const error = new Error(detail || `API request failed: ${response.status} ${response.statusText}`)
+    error.status = response.status
+    error.payload = payload
+    throw error
   }
 
-  const contentType = response.headers.get('content-type') || ''
-  if (response.status === 204 || !contentType.includes('application/json')) {
+  if (response.status === 204 || !isJson) {
     return null
   }
 
-  return response.json()
+  return payload
 }
 
 export const api = {
@@ -59,8 +66,23 @@ export const api = {
   authorDiaries: (name = '') => request(`/diaries/author${name ? `?name=${encodeURIComponent(name)}` : ''}`),
   searchDiaries: (query = '') => request(`/diaries/search?query=${encodeURIComponent(query)}`),
   getDiary: (id) => request(`/diaries/${encodeURIComponent(id)}`),
+  viewDiary: (id) =>
+    request(`/diaries/${encodeURIComponent(id)}/view`, {
+      method: 'POST'
+    }),
+  rateDiary: (id, score) =>
+    request(`/diaries/${encodeURIComponent(id)}/rating`, {
+      method: 'POST',
+      body: JSON.stringify({ score })
+    }),
+  diaryCompression: (id) => request(`/diaries/${encodeURIComponent(id)}/compression`),
   createDiary: (payload) =>
     request('/diaries', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }),
+  generateAiDiary: (payload) =>
+    request('/diaries/ai-generate', {
       method: 'POST',
       body: JSON.stringify(payload)
     }),
@@ -88,5 +110,38 @@ export const api = {
     request(`/users/${id}`, {
       method: 'PUT',
       body: JSON.stringify(payload)
-    })
+    }),
+  amapConfig: () => request('/amap/config'),
+  amapScenic: (keywords = '热门景点', city = '北京', limit = 12) =>
+    request(`/amap/scenic?keywords=${encodeURIComponent(keywords)}&city=${encodeURIComponent(city)}&limit=${encodeURIComponent(limit)}`),
+  amapFoods: (keywords = '美食', city = '北京', location = '', limit = 12) =>
+    request(
+      `/amap/foods?keywords=${encodeURIComponent(keywords)}&city=${encodeURIComponent(city)}&limit=${encodeURIComponent(limit)}${
+        location ? `&location=${encodeURIComponent(location)}` : ''
+      }`
+    ),
+  amapWalkingRoute: (origin, destination) =>
+    request(`/amap/route/walking?origin=${encodeURIComponent(origin)}&destination=${encodeURIComponent(destination)}`),
+  rateAmapFood: (payload) =>
+    request('/amap/foods/rating', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }),
+  resolveInternalSite: (payload) =>
+    request('/internal/sites/resolve', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }),
+  internalMap: (siteId) => request(`/internal/sites/${encodeURIComponent(siteId)}/map`),
+  internalRoute: (siteId, payload) =>
+    request(`/internal/sites/${encodeURIComponent(siteId)}/route`, {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }),
+  internalNearby: (siteId, startNodeId, category = '', keyword = '', limit = 10) =>
+    request(
+      `/internal/sites/${encodeURIComponent(siteId)}/nearby?startNodeId=${encodeURIComponent(startNodeId)}&category=${encodeURIComponent(
+        category
+      )}&keyword=${encodeURIComponent(keyword)}&limit=${encodeURIComponent(limit)}`
+    )
 }

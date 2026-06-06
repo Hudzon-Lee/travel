@@ -24,7 +24,7 @@ public class FoodController {
     public List<FoodStore> recommend(@RequestParam(required = false) String cuisine,
                                      @RequestParam(defaultValue = "rating") String orderBy,
                                      @RequestParam(required = false) String startNodeId) {
-        return foodService.recommendTop5(cuisine, orderBy, startNodeId);
+        return foodService.recommendTop10(cuisine, orderBy, startNodeId);
     }
 
     @GetMapping("/search")

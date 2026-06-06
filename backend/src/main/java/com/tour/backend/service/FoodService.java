@@ -20,11 +20,11 @@ public class FoodService {
         this.dataStore = dataStore;
     }
 
-    public List<FoodStore> recommendTop5(String cuisine, String orderBy, String startNodeId) {
+    public List<FoodStore> recommendTop10(String cuisine, String orderBy, String startNodeId) {
         List<FoodStore> filtered = dataStore.foodStores().stream()
                 .filter(food -> cuisine == null || cuisine.isBlank() || food.cuisine().equalsIgnoreCase(cuisine))
                 .toList();
-        return topFiveWithMinHeap(filtered, orderBy, startNodeId);
+        return topKWithMinHeap(filtered, 10, orderBy, startNodeId);
     }
 
     public SearchResponse<FoodStore> search(String query, String cuisine, String orderBy, String startNodeId) {
@@ -41,14 +41,14 @@ public class FoodService {
         return new SearchResponse<>(query, items.size(), items);
     }
 
-    private List<FoodStore> topFiveWithMinHeap(List<FoodStore> items, String orderBy, String startNodeId) {
+    private List<FoodStore> topKWithMinHeap(List<FoodStore> items, int k, String orderBy, String startNodeId) {
         Map<String, Double> distanceMap = resolveDistanceMap(startNodeId);
         Comparator<FoodStore> worstFirst = buildWorstFirstComparator(orderBy, distanceMap);
         Comparator<FoodStore> bestFirst = resolveComparator(orderBy, distanceMap);
         PriorityQueue<FoodStore> minHeap = new PriorityQueue<>(worstFirst);
 
         for (FoodStore item : items) {
-            if (minHeap.size() < 5) {
+            if (minHeap.size() < k) {
                 minHeap.offer(item);
                 continue;
             }

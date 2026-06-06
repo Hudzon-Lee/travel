@@ -1,0 +1,13 @@
+{
+  "name": "codex-tour-n8n",
+  "version": "0.0.1",
+  "private": true,
+  "scripts": {
+    "start": "n8n start",
+    "import:ai-diary": "powershell -ExecutionPolicy Bypass -File ./import-ai-diary.ps1",
+    "dev": "powershell -ExecutionPolicy Bypass -File ./start-local.ps1"
+  },
+  "dependencies": {
+    "n8n": "1.95.3"
+  }
+}

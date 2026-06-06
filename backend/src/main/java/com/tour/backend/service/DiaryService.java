@@ -60,11 +60,47 @@ public class DiaryService {
     }
 
     public Optional<Diary> exact(String title) {
-        return dataStore.diaries().stream().filter(item -> item.title().equalsIgnoreCase(title)).findFirst();
+        if (title == null) {
+            return Optional.empty();
+        }
+        return Optional.ofNullable(dataStore.diaryTitleIndex().get(title.toLowerCase(Locale.ROOT)));
     }
 
     public Optional<Diary> getById(String id) {
         return dataStore.diaries().stream().filter(item -> item.id().equals(id)).findFirst();
+    }
+
+    public Diary view(String diaryId) {
+        try {
+            return dataStore.incrementDiaryView(diaryId);
+        } catch (IllegalArgumentException exception) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "日记不存在");
+        }
+    }
+
+    public Diary rate(String diaryId, double score) {
+        if (score < 1 || score > 5) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "评分必须在 1 到 5 之间");
+        }
+        try {
+            return dataStore.rateDiary(diaryId, score);
+        } catch (IllegalArgumentException exception) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "日记不存在");
+        }
+    }
+
+    public Object compressionStats(String diaryId) {
+        Diary diary = getById(diaryId).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "日记不存在"));
+        int original = diary.originalBytes() > 0 ? diary.originalBytes() : diary.content().getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
+        int compressed = diary.compressedBytes();
+        double ratio = original == 0 || compressed == 0 ? 1.0 : (double) compressed / original;
+        return java.util.Map.of(
+                "diaryId", diary.id(),
+                "title", diary.title(),
+                "originalBytes", original,
+                "compressedBytes", compressed,
+                "compressionRatio", ratio
+        );
     }
 
     public Diary create(DiaryCreateRequest request) {
@@ -95,7 +131,10 @@ public class DiaryService {
                         request.media() == null ? List.of() : request.media(),
                         current.popularity(),
                         current.rating(),
-                        request.interests() == null ? List.of() : request.interests()
+                        request.interests() == null ? List.of() : request.interests(),
+                        current.ratingCount(),
+                        current.originalBytes(),
+                        current.compressedBytes()
                 );
                 return dataStore.updateDiary(updated);
             }

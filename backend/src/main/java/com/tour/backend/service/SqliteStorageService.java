@@ -19,9 +19,15 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.charset.StandardCharsets;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.zip.GZIPInputStream;
+import java.util.zip.GZIPOutputStream;
 
 @Service
 public class SqliteStorageService {
@@ -68,6 +74,10 @@ public class SqliteStorageService {
                     interests text not null
                 )
                 """);
+        ensureColumn("diaries", "rating_count", "integer not null default 1");
+        ensureColumn("diaries", "compressed_content", "text");
+        ensureColumn("diaries", "original_bytes", "integer not null default 0");
+        ensureColumn("diaries", "compressed_bytes", "integer not null default 0");
         jdbcTemplate.execute("""
                 create table if not exists spots (
                     id text primary key,
@@ -192,7 +202,8 @@ public class SqliteStorageService {
 
     public List<Diary> loadDiaries() {
         return jdbcTemplate.query("""
-                select id, title, destination, author, content, media, popularity, rating, interests
+                select id, title, destination, author, content, media, popularity, rating, interests,
+                       rating_count, compressed_content, original_bytes, compressed_bytes
                 from diaries
                 order by id desc
                 """, (rs, rowNum) -> new Diary(
@@ -200,11 +211,14 @@ public class SqliteStorageService {
                 rs.getString("title"),
                 rs.getString("destination"),
                 rs.getString("author"),
-                rs.getString("content"),
+                readCompressedContent(rs.getString("compressed_content"), rs.getString("content")),
                 readStringList(rs.getString("media")),
                 rs.getDouble("popularity"),
                 rs.getDouble("rating"),
-                readStringList(rs.getString("interests"))
+                readStringList(rs.getString("interests")),
+                rs.getInt("rating_count"),
+                rs.getInt("original_bytes"),
+                rs.getInt("compressed_bytes")
         ));
     }
 
@@ -319,22 +333,28 @@ public class SqliteStorageService {
     }
 
     public void insertDiary(Diary diary) {
+        CompressionResult compression = compress(diary.content());
         jdbcTemplate.update("""
-                insert into diaries (id, title, destination, author, content, media, popularity, rating, interests)
-                values (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                insert into diaries (id, title, destination, author, content, media, popularity, rating, interests,
+                                     rating_count, compressed_content, original_bytes, compressed_bytes)
+                values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                diary.id(), diary.title(), diary.destination(), diary.author(), diary.content(),
-                writeStringList(diary.media()), diary.popularity(), diary.rating(), writeStringList(diary.interests()));
+                diary.id(), diary.title(), diary.destination(), diary.author(), "",
+                writeStringList(diary.media()), diary.popularity(), diary.rating(), writeStringList(diary.interests()),
+                Math.max(diary.ratingCount(), 1), compression.encoded(), compression.originalBytes(), compression.compressedBytes());
     }
 
     public void updateDiary(Diary diary) {
+        CompressionResult compression = compress(diary.content());
         jdbcTemplate.update("""
                 update diaries
-                set title = ?, destination = ?, author = ?, content = ?, media = ?, popularity = ?, rating = ?, interests = ?
+                set title = ?, destination = ?, author = ?, content = ?, media = ?, popularity = ?, rating = ?, interests = ?,
+                    rating_count = ?, compressed_content = ?, original_bytes = ?, compressed_bytes = ?
                 where id = ?
                 """,
-                diary.title(), diary.destination(), diary.author(), diary.content(), writeStringList(diary.media()),
-                diary.popularity(), diary.rating(), writeStringList(diary.interests()), diary.id());
+                diary.title(), diary.destination(), diary.author(), "", writeStringList(diary.media()),
+                diary.popularity(), diary.rating(), writeStringList(diary.interests()),
+                Math.max(diary.ratingCount(), 1), compression.encoded(), compression.originalBytes(), compression.compressedBytes(), diary.id());
     }
 
     public void deleteDiary(String diaryId) {
@@ -440,5 +460,44 @@ public class SqliteStorageService {
         } catch (Exception exception) {
             throw new IllegalStateException("创建 SQLite 数据目录失败: " + parent, exception);
         }
+    }
+
+    private void ensureColumn(String tableName, String columnName, String definition) {
+        List<String> columns = jdbcTemplate.query("pragma table_info(" + tableName + ")", (rs, rowNum) -> rs.getString("name"));
+        if (!columns.contains(columnName)) {
+            jdbcTemplate.execute("alter table " + tableName + " add column " + columnName + " " + definition);
+        }
+    }
+
+    private CompressionResult compress(String content) {
+        String value = content == null ? "" : content;
+        byte[] original = value.getBytes(StandardCharsets.UTF_8);
+        try {
+            ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+            try (GZIPOutputStream gzip = new GZIPOutputStream(bytes)) {
+                gzip.write(original);
+            }
+            byte[] compressed = bytes.toByteArray();
+            return new CompressionResult(Base64.getEncoder().encodeToString(compressed), original.length, compressed.length);
+        } catch (Exception exception) {
+            throw new IllegalStateException("日记内容压缩失败", exception);
+        }
+    }
+
+    private String readCompressedContent(String encoded, String fallback) {
+        if (encoded == null || encoded.isBlank()) {
+            return fallback == null ? "" : fallback;
+        }
+        try {
+            byte[] compressed = Base64.getDecoder().decode(encoded);
+            try (GZIPInputStream gzip = new GZIPInputStream(new ByteArrayInputStream(compressed))) {
+                return new String(gzip.readAllBytes(), StandardCharsets.UTF_8);
+            }
+        } catch (Exception exception) {
+            return fallback == null ? "" : fallback;
+        }
+    }
+
+    private record CompressionResult(String encoded, int originalBytes, int compressedBytes) {
     }
 }

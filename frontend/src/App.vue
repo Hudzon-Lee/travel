@@ -4,6 +4,7 @@
       <div>
         <p class="sidebar-kicker">Smart Travel OS</p>
         <h1>个性化旅游系统</h1>
+        <p class="sidebar-copy">真实地点检索、路线导航、旅游日记与用户资料统一管理。</p>
       </div>
 
       <nav class="nav-stack">
@@ -32,266 +33,295 @@
     </aside>
 
     <main class="content">
-      <section class="hero-panel">
-        <div>
-          <p class="eyebrow">System Home</p>
-          <h2>首页总览</h2>
-          <p>本系统面向校园与景区场景，提供景点推荐、地图导航、旅游日记分享与个性化出行服务。</p>
-        </div>
-        <div class="hero-actions">
-          <input v-model="globalSearchQuery" class="text-input" placeholder="北京邮电大学沙河校区" />
-          <button class="primary-btn" @click="handleGlobalSearch">搜索</button>
-        </div>
-      </section>
+      <section v-if="currentSection === 'travel'" class="section-stack">
+        <div class="search-panel">
+          <div class="brand-block">
+            <p>AMap Travel Planner</p>
+            <h2>真实旅游地点搜索与导航</h2>
+            <span>通过高德地图查询真实 POI，选择任意地点设为起点或终点，再进行步行路线规划。</span>
+          </div>
 
-      <section v-if="currentSection === 'home'" class="section-stack">
-        <div class="panel panel-wide">
-          <div class="panel-header">
-            <h3>系统入口</h3>
-            <p>{{ home.metrics.theme }}</p>
+          <div class="search-grid">
+            <label>
+              <span>城市</span>
+              <input v-model="city" class="text-input" placeholder="北京 / 上海 / 成都" />
+            </label>
+            <label>
+              <span>地点关键词</span>
+              <input v-model="keyword" class="text-input" placeholder="故宫、博物馆、海边、古镇..." @keyup.enter="loadScenicPlaces" />
+            </label>
+            <button class="primary-btn" :disabled="loading" @click="loadScenicPlaces">
+              {{ loading ? '搜索中' : '搜索地点' }}
+            </button>
           </div>
-          <div class="card-grid three">
-            <article class="soft-card">
-              <strong>推荐中心</strong>
-              <span>景点、美食、日记统一推荐，基于热度、评分和兴趣融合。</span>
-            </article>
-            <article class="soft-card clickable-soft-card" @click="currentSection = 'diary'">
-              <strong>日记中心</strong>
-              <span>查看各地区旅行日记卡片流，并进入我的日记进行发布与管理。</span>
-            </article>
-            <article class="soft-card">
-              <strong>用户中心</strong>
-              <span>支持注册、登录、资料维护与个人日记管理。</span>
-            </article>
-          </div>
+
+          <div v-if="configWarning" class="notice warning">{{ configWarning }}</div>
         </div>
 
-        <div class="grid-two">
-          <div class="panel">
+        <section class="workspace">
+          <AmapPanel
+            class="map-area"
+            :config="amapConfig"
+            :places="mapPlaces"
+            :selected-place-id="selectedPlace?.id || ''"
+            :route-path="route?.path || []"
+            @select="selectPlace"
+          />
+
+          <aside class="side-panel">
             <div class="panel-header">
-              <h3>热门景点</h3>
-              <p>首页展示高热度推荐结果。</p>
+              <div>
+                <p>Destination</p>
+                <h3>地点结果</h3>
+              </div>
+              <span>{{ scenicPlaces.length }} 个</span>
             </div>
-            <div class="list-block">
-              <article v-for="(spot, index) in home.recommendedSpots" :key="spot.id" class="list-item">
-                <strong>{{ formatTourPlaceholder(index) }}</strong>
-                <span>{{ spot.category }} · {{ spot.zone }} · 评分 {{ spot.rating.toFixed(1) }}</span>
-              </article>
-            </div>
-          </div>
 
-          <div class="panel">
-            <div class="panel-header">
-              <h3>日记榜单</h3>
+            <div class="route-picked">
+              <div>
+                <small>起点</small>
+                <strong>{{ originPlace?.name || '未选择' }}</strong>
+              </div>
+              <div>
+                <small>终点</small>
+                <strong>{{ destinationPlace?.name || '未选择' }}</strong>
+              </div>
+              <button class="primary-btn full" :disabled="!canRoute || routing" @click="planRoute">
+                {{ routing ? '规划中' : '开始导航' }}
+              </button>
             </div>
-            <div class="list-block">
+
+            <div class="place-list">
               <article
-                v-for="diary in homeCampusDiaries"
-                :key="diary.id"
-                class="list-item clickable"
-                @click="openDiaryFromHome(diary)"
+                v-for="place in scenicPlaces"
+                :key="place.id"
+                class="place-card"
+                :class="{ active: selectedPlace?.id === place.id }"
+                @click="selectPlace(place)"
               >
-                <strong>{{ diary.title }}</strong>
-                <span>{{ diary.author }} · 热度 {{ diary.popularity }}</span>
+                <img v-if="place.photos?.length" :src="place.photos[0]" :alt="place.name" />
+                <div>
+                  <strong>{{ place.name }}</strong>
+                  <span>{{ compactAddress(place) }}</span>
+                  <small>{{ place.type || '旅游地点' }}</small>
+                  <div class="mini-actions" @click.stop>
+                    <button class="ghost-btn small" @click="setRoutePoint('origin', place)">设为起点</button>
+                    <button class="ghost-btn small" @click="setRoutePoint('destination', place)">设为终点</button>
+                    <button class="ghost-btn small" :disabled="internalLoading" @click="enterInternalNavigation(place)">内部导航</button>
+                  </div>
+                </div>
               </article>
             </div>
-          </div>
-        </div>
+          </aside>
+        </section>
+
+        <section class="detail-grid">
+          <article class="panel">
+            <div class="panel-header">
+              <div>
+                <p>Route</p>
+                <h3>导航详情</h3>
+              </div>
+            </div>
+            <div v-if="route" class="route-summary">
+              <strong>{{ formatDistance(route.distance) }}</strong>
+              <span>预计 {{ formatDuration(route.duration) }}</span>
+            </div>
+            <ol v-if="route?.instructions?.length" class="instruction-list">
+              <li v-for="step in route.instructions" :key="step">{{ step }}</li>
+            </ol>
+            <div v-else class="empty-state">在右侧地点卡片中设置起点和终点，然后点击“开始导航”。</div>
+          </article>
+
+          <article class="panel">
+            <div class="panel-header">
+              <div>
+                <p>Food</p>
+                <h3>附近美食与评分</h3>
+              </div>
+              <button class="ghost-btn" :disabled="!selectedPlace || foodLoading" @click="loadFoods">
+                {{ foodLoading ? '加载中' : '刷新美食' }}
+              </button>
+            </div>
+            <div v-if="selectedPlace" class="selected-place">当前地点：{{ selectedPlace.name }}</div>
+            <div class="food-list">
+              <article v-for="food in foods" :key="food.id" class="food-card">
+                <div>
+                  <strong>{{ food.name }}</strong>
+                  <span>{{ food.address || food.businessArea || food.district }}</span>
+                  <small>
+                    高德评分 {{ formatScore(food.rating) }}
+                    <template v-if="food.cost"> · 人均 {{ Math.round(food.cost) }} 元</template>
+                    <template v-if="food.userRating"> · 用户评分 {{ food.userRating.toFixed(1) }} / {{ food.userRatingCount }} 人</template>
+                  </small>
+                </div>
+                <div class="rating-row" aria-label="美食评分">
+                  <button
+                    v-for="score in 5"
+                    :key="`${food.id}-${score}`"
+                    class="star-btn"
+                    :class="{ active: score <= Math.round(food.userRating || food.rating || 0) }"
+                    @click="rateFood(food, score)"
+                  >
+                    ★
+                  </button>
+                </div>
+              </article>
+            </div>
+            <div v-if="!foods.length" class="empty-state">选择一个地点后，会按坐标查询周边真实餐饮 POI。</div>
+          </article>
+        </section>
       </section>
 
-      <section v-if="currentSection === 'explore'" class="section-stack">
-        <div v-if="!selectedDestination" class="section-stack">
-          <div class="panel panel-wide">
-            <div class="panel-header">
-              <h3>推荐导航</h3>
-            </div>
-            <div class="destination-grid">
-              <DestinationCard
-                v-for="destination in destinations"
-                :key="destination.id"
-                :destination="destination"
-                @open="openDestination"
-              />
-            </div>
+      <section v-if="currentSection === 'internal'" class="section-stack">
+        <div class="search-panel">
+          <div class="brand-block">
+            <p>Internal Graph Navigation</p>
+            <h2>{{ internalSite?.name || '真实景点内部导航' }}</h2>
+            <span>基于 OpenStreetMap / Overpass 实时抽取景点周边内部道路、建筑和设施，构建可导航路网。</span>
+          </div>
+          <div class="search-grid">
+            <label>
+              <span>内部地图名称</span>
+              <input v-model="internalResolveForm.name" class="text-input" placeholder="如 颐和园 / 故宫博物院 / 天坛公园" />
+            </label>
+            <label>
+              <span>纬度</span>
+              <input v-model.number="internalResolveForm.lat" class="text-input" type="number" step="0.000001" />
+            </label>
+            <label>
+              <span>经度</span>
+              <input v-model.number="internalResolveForm.lon" class="text-input" type="number" step="0.000001" />
+            </label>
+            <button class="primary-btn" :disabled="internalLoading" @click="resolveInternalSite">
+              {{ internalLoading ? '构建中' : '构建内部地图' }}
+            </button>
+          </div>
+          <div v-if="internalSite" class="notice" :class="{ warning: internalSite.status !== 'ready' }">
+            数据状态：{{ internalSite.status }} · 节点 {{ internalQuality.nodeCount || 0 }} · 边 {{ internalQuality.edgeCount || 0 }}
+            · 设施 {{ internalQuality.facilityCount || 0 }} · 来源 {{ internalQuality.source || 'OpenStreetMap Overpass' }}
           </div>
         </div>
 
-        <div v-else class="section-stack">
-          <div class="subpage-header">
-            <button class="ghost-btn" @click="closeDestination">返回推荐导航</button>
-            <div>
-              <p class="eyebrow">Destination Page</p>
-              <h3>{{ selectedDestination.title }}</h3>
-              <p>{{ selectedDestination.description }}</p>
-            </div>
-            <div class="action-row compact destination-actions">
-              <button class="ghost-btn" @click="openRelatedDiariesForDestination(selectedDestination)">查看相关日记</button>
-            </div>
-          </div>
+        <section class="workspace">
+          <MapPanel
+            class="map-area"
+            :nodes="internalMap.nodes || []"
+            :edges="internalMap.edges || []"
+            :geo-points="internalMap.geoPoints || {}"
+            :route-segments="internalRoute?.segments || []"
+            :route-path="internalRoute?.path || []"
+            :route-geo-path="internalRoute?.geoPath || []"
+          />
 
-          <div class="grid-two">
-            <OpenStreetMapPanel
-              v-if="mapProvider"
-              :provider="mapProvider"
-              :search-results="mapSearchResults"
-              :route-geo-path="route.geoPath || []"
-              :current-location="currentLocation"
-              :selected-result-id="selectedMapPlaceId"
-            />
-
-            <div class="panel">
-              <div class="panel-header panel-header-spacious">
-                <h3>地图检索</h3>
+          <aside class="side-panel">
+            <div class="panel-header">
+              <div>
+                <p>Route</p>
+                <h3>内部路线规划</h3>
               </div>
-              <div class="search-bar">
-                <input v-model="mapQuery" class="text-input" placeholder="输入地点，如 北京邮电大学沙河校区 / 图书馆 / 沙河高教园地铁站" />
-                <button class="primary-btn" @click="searchOpenMap">搜索</button>
-              </div>
-              <div class="list-block tall">
-                <article
-                  v-for="item in mapSearchResults"
-                  :key="item.placeId"
-                  class="list-item clickable"
-                  @click="selectedMapPlaceId = item.placeId"
-                >
-                  <strong>{{ item.displayName }}</strong>
-                  <span>{{ item.typeLabel }}</span>
-                  <span>坐标 {{ item.lat.toFixed(5) }}, {{ item.lon.toFixed(5) }}</span>
-                </article>
-              </div>
+              <span>{{ internalNamedNodes.length }} 个可选点</span>
             </div>
-          </div>
 
-            <div class="panel planner-panel">
-              <div class="panel-header">
-                <h3>路径规划</h3>
-                <p>支持最短距离、最短时间和混合策略。</p>
-              </div>
-            <div class="form-grid">
+            <div class="form-grid single-column">
               <label>
                 <span>起点</span>
-                <select v-model="planner.startId">
-                  <option v-for="node in plannerOptions" :key="node.id" :value="node.id">{{ node.name }}</option>
+                <select v-model="internalRouteForm.startNodeId">
+                  <option v-for="node in internalNamedNodes" :key="`start-${node.id}`" :value="node.id">{{ node.name }}</option>
                 </select>
               </label>
               <label>
-                <span>终点</span>
-                <select v-model="planner.endId">
-                  <option v-for="node in plannerOptions" :key="node.id" :value="node.id">{{ node.name }}</option>
+                <span>目标点</span>
+                <select v-model="internalRouteForm.targetNodeId">
+                  <option v-for="node in internalNamedNodes" :key="`target-${node.id}`" :value="node.id">{{ node.name }}</option>
                 </select>
+              </label>
+              <label>
+                <span>途经点，用逗号分隔节点名</span>
+                <input v-model="internalRouteForm.viaText" class="text-input" placeholder="如 入口, 卫生间, 咖啡店" />
               </label>
               <label>
                 <span>策略</span>
-                <select v-model="planner.strategy">
+                <select v-model="internalRouteForm.strategy">
                   <option value="distance">最短距离</option>
                   <option value="time">最短时间</option>
-                  <option value="hybrid">混合策略</option>
+                </select>
+              </label>
+              <label>
+                <span>交通方式</span>
+                <select v-model="internalRouteForm.mode">
+                  <option value="walking">步行</option>
+                  <option value="bike">自行车</option>
+                  <option value="hybrid">混合</option>
                 </select>
               </label>
               <label>
                 <span>算法</span>
-                <select v-model="planner.algorithm">
-                  <option value="dijkstra">Dijkstra</option>
+                <select v-model="internalRouteForm.algorithm">
                   <option value="astar">A*</option>
+                  <option value="dijkstra">Dijkstra</option>
                 </select>
               </label>
-            </div>
-            <div class="action-row compact planner-actions">
-              <button class="ghost-btn" :disabled="locating" @click="useCurrentLocation">
-                {{ locating ? '正在定位...' : '获取当前位置' }}
+              <label class="checkbox-row">
+                <input v-model="internalRouteForm.returnToStart" type="checkbox" />
+                <span>游览后返回起点</span>
+              </label>
+              <button class="primary-btn full" :disabled="!canPlanInternalRoute || internalRouting" @click="planInternalRoute">
+                {{ internalRouting ? '规划中' : '规划内部路线' }}
               </button>
             </div>
-            <div v-if="locationStatus" class="location-status" :class="locationStatus.type">
-              {{ locationStatus.text }}
-            </div>
-            <div v-if="currentLocation?.mappedNodeName" class="location-hint">
-              当前位置已映射到：{{ currentLocation.mappedNodeName }}
-              <span v-if="currentLocation.mappedDistance"> · 误差约 {{ Math.round(currentLocation.mappedDistance) }} 米</span>
-            </div>
-            <button class="primary-btn full planner-submit" @click="loadRoute">重新规划</button>
-          </div>
 
-          <div class="panel">
-            <div class="panel-header">
-              <h3>相关日记</h3>
-              <p>查看与当前目的地相关的真实日记内容，并可跳转到日记广场继续浏览。</p>
-            </div>
-            <div v-if="relatedDestinationDiaries.length" class="diary-masonry compact">
-              <DiaryCard
-                v-for="diary in relatedDestinationDiaries"
-                :key="diary.id"
-                :diary="diary"
-                :is-mine="currentUser?.displayName === diary.author"
-                :show-navigate-action="false"
-                @open="openDiaryDetail"
-              />
-            </div>
-            <div v-else class="empty-state">当前目的地还没有关联日记。</div>
-            <div class="action-row compact">
-              <button class="ghost-btn" @click="openRelatedDiariesForDestination(selectedDestination)">前往日记广场查看全部</button>
-            </div>
-          </div>
-
-          <div class="grid-three">
-            <div class="panel">
-              <div class="panel-header">
-                <h3>景点推荐</h3>
-              </div>
-              <div class="list-block">
-                <article v-for="spot in spots" :key="spot.id" class="list-item">
-                  <strong>{{ spot.name }}</strong>
-                  <span>{{ spot.category }} · 热度 {{ spot.popularity }}</span>
-                </article>
-              </div>
-            </div>
-
-            <div class="panel">
-              <div class="panel-header">
+            <div class="panel-header compact-top">
+              <div>
+                <p>Nearby</p>
                 <h3>附近设施</h3>
               </div>
-              <div class="list-block">
-                <article v-for="item in nearby" :key="item.facility.id" class="list-item">
-                  <strong>{{ item.facility.name }}</strong>
-                  <span>{{ item.facility.category }} · {{ formatFacilityDistance(item) }}</span>
-                  <span v-if="item.distanceType === 'real'">真实距离 · {{ item.facilityPoint?.label || item.facility.name }}</span>
-                </article>
-              </div>
             </div>
+            <div class="form-grid single-column">
+              <label>
+                <span>设施类别</span>
+                <select v-model="internalFacilityCategory">
+                  <option value="">全部</option>
+                  <option v-for="category in internalFacilityCategories" :key="category" :value="category">{{ category }}</option>
+                </select>
+              </label>
+              <button class="ghost-btn full" :disabled="!internalRouteForm.startNodeId || internalNearbyLoading" @click="loadInternalNearby">
+                {{ internalNearbyLoading ? '查询中' : '按路网距离查询' }}
+              </button>
+            </div>
+          </aside>
+        </section>
 
-              <div class="panel">
-                <div class="panel-header">
-                  <h3>热门美食</h3>
-                </div>
-                <div class="search-bar">
-                  <select v-model="foodCuisine">
-                    <option value="">全部菜系</option>
-                    <option value="中式快餐">中式快餐</option>
-                    <option value="火锅">火锅</option>
-                    <option value="西式简餐">西式简餐</option>
-                  <option value="北京小吃">北京小吃</option>
-                  <option value="自助餐">自助餐</option>
-                  <option value="烧烤">烧烤</option>
-                  <option value="粉面">粉面</option>
-                  <option value="咖啡简餐">咖啡简餐</option>
-                  <option value="家常菜">家常菜</option>
-                </select>
-                <select v-model="foodOrderBy">
-                  <option value="rating">按评分排序</option>
-                  <option value="popularity">按热度排序</option>
-                  <option value="distance">按距离排序</option>
-                </select>
-                <button class="ghost-btn" @click="loadFoodRecommendations">更新排序</button>
-              </div>
-              <div class="list-block">
-                <article v-for="food in foods" :key="food.id" class="list-item">
-                  <strong>{{ food.name }}</strong>
-                  <span>{{ food.restaurant }} · {{ food.cuisine }}</span>
-                  <span>评分 {{ Number(food.rating).toFixed(1) }} · 热度 {{ food.popularity }}</span>
-                </article>
-              </div>
+        <section class="detail-grid">
+          <article class="panel">
+            <div class="panel-header">
+              <h3>内部路径详情</h3>
             </div>
-          </div>
-        </div>
+            <div v-if="internalRoute" class="route-summary">
+              <strong>{{ formatDistance(internalRoute.totalDistance) }}</strong>
+              <span>预计 {{ Number(internalRoute.totalMinutes || 0).toFixed(1) }} 分钟</span>
+            </div>
+            <ol v-if="internalRoute?.instructions?.length" class="instruction-list">
+              <li v-for="step in internalRoute.instructions" :key="step">{{ step }}</li>
+            </ol>
+            <div v-else class="empty-state">构建内部地图后选择起点和目标点进行规划。</div>
+          </article>
+          <article class="panel">
+            <div class="panel-header">
+              <h3>路网附近设施</h3>
+            </div>
+            <div class="food-list">
+              <article v-for="item in internalNearby" :key="item.facility.id" class="food-card">
+                <div>
+                  <strong>{{ item.facility.name }}</strong>
+                  <span>{{ item.facility.category }}</span>
+                  <small>路网距离 {{ formatDistance(item.distance) }}</small>
+                </div>
+              </article>
+            </div>
+            <div v-if="!internalNearby.length" class="empty-state">附近设施结果会按内部道路距离排序。</div>
+          </article>
+        </section>
       </section>
 
       <section v-if="currentSection === 'diary'" class="section-stack">
@@ -302,6 +332,7 @@
           </div>
           <div class="diary-tab-row">
             <button class="ghost-btn" :class="{ active: diaryView === 'feed' }" @click="diaryView = 'feed'">地区广场</button>
+            <button class="ghost-btn" :class="{ active: diaryView === 'create' }" @click="openDiaryComposer()">发布日记</button>
             <button class="ghost-btn" :class="{ active: diaryView === 'mine' }" @click="diaryView = 'mine'">我的日记</button>
           </div>
         </div>
@@ -310,13 +341,13 @@
           <div class="panel">
             <div class="panel-header">
               <h3>地区筛选与搜索</h3>
-              <p>仅展示北京邮电大学相关旅行日记。</p>
             </div>
             <div class="search-bar">
               <select v-model="selectedDiaryRegion">
+                <option value="">全部地区</option>
                 <option v-for="region in diaryRegions" :key="region" :value="region">{{ region }}</option>
               </select>
-              <input v-model="diaryQuery" class="text-input" placeholder="搜索标题、正文或作者" />
+              <input v-model="diaryQuery" class="text-input" placeholder="搜索标题、正文、作者或目的地" @keyup.enter="searchDiaryList" />
               <button class="primary-btn" @click="searchDiaryList">搜索</button>
               <button class="ghost-btn" @click="resetDiaryFeed">重置</button>
             </div>
@@ -328,7 +359,7 @@
               :key="diary.id"
               :diary="diary"
               :is-mine="currentUser?.displayName === diary.author"
-              :show-navigate-action="canLinkDiaryToDestination(diary)"
+              :show-navigate-action="true"
               @open="openDiaryDetail"
               @navigate="openDiaryDestination"
             />
@@ -336,27 +367,152 @@
           <div v-if="!publicDiaryFeed.length" class="empty-state">当前筛选条件下还没有日记内容。</div>
         </div>
 
-        <div v-else class="grid-two">
-          <div class="panel">
+        <div v-else-if="diaryView === 'create'" class="diary-compose-layout">
+          <div class="panel compose-panel">
             <div class="panel-header">
-              <h3>我的日记管理</h3>
-              <p v-if="currentUser">当前登录用户：{{ currentUser.displayName }}。可以新增、编辑和删除自己的日记。</p>
+              <div>
+                <p>Write</p>
+                <h3>{{ diaryForm.id ? '编辑日记' : '发布新日记' }}</h3>
+              </div>
+              <p v-if="currentUser">当前登录用户：{{ currentUser.displayName }}</p>
               <p v-else>请先登录后再发布或管理自己的日记。</p>
             </div>
             <div v-if="currentUser" class="form-grid">
+              <div class="ai-diary-box full-span">
+                <div class="ai-diary-box__header">
+                  <div>
+                    <p>AI Diary</p>
+                    <h4>AI 日记生成</h4>
+                  </div>
+                  <button class="primary-btn" :disabled="aiDiaryGenerating" @click="generateAiDiary">
+                    {{ aiDiaryGenerating ? '生成中' : '生成草稿' }}
+                  </button>
+                </div>
+                <div class="form-grid compact-fields">
+                  <label>
+                    <span>内容主题</span>
+                    <input v-model="aiDiaryForm.topic" class="text-input" placeholder="如 北京胡同半日游 / 沙河校区春日散步" />
+                  </label>
+                  <label>
+                    <span>目标受众</span>
+                    <input v-model="aiDiaryForm.targetAudience" class="text-input" placeholder="亲子游客 / 大学生 / 摄影爱好者" />
+                  </label>
+                  <label>
+                    <span>内容语气</span>
+                    <select v-model="aiDiaryForm.tone">
+                      <option>轻松治愈</option>
+                      <option>专业攻略</option>
+                      <option>小红书种草</option>
+                      <option>朋友圈随笔</option>
+                      <option>幽默活泼</option>
+                    </select>
+                  </label>
+                  <label>
+                    <span>发布场景</span>
+                    <select v-model="aiDiaryForm.publishScenario">
+                      <option>小红书</option>
+                      <option>微信公众号</option>
+                      <option>朋友圈</option>
+                      <option>旅游社区</option>
+                      <option>个人博客</option>
+                    </select>
+                  </label>
+                  <label>
+                    <span>配图数量</span>
+                    <input v-model.number="aiDiaryForm.imageCount" class="text-input" type="number" min="0" max="8" />
+                  </label>
+                </div>
+                <div v-if="generatedAiDraft" class="ai-draft-preview">
+                  <img v-if="generatedAiDraft.coverImageUrl" :src="generatedAiDraft.coverImageUrl" :alt="generatedAiDraft.title" />
+                  <div>
+                    <strong>{{ generatedAiDraft.title }}</strong>
+                    <span>{{ generatedAiDraft.summary }}</span>
+                    <div class="tag-row">
+                      <span v-for="tag in generatedAiDraft.tags || []" :key="tag" class="tag">{{ tag }}</span>
+                    </div>
+                    <button class="ghost-btn" @click="applyAiDraft">同步到发布内容</button>
+                  </div>
+                </div>
+              </div>
               <label>
                 <span>标题</span>
                 <input v-model="diaryForm.title" class="text-input" placeholder="输入日记标题" />
               </label>
               <label>
-                <span>目的地</span>
-                <input v-model="diaryForm.destination" class="text-input" placeholder="如 北京 / 杭州 / 成都" />
+                <span>具体地点</span>
+                <input v-model="diaryForm.destination" class="text-input" placeholder="如 故宫博物院 / 颐和园 / 北京邮电大学沙河校区" />
+              </label>
+              <label>
+                <span>城市</span>
+                <input v-model="diaryForm.city" class="text-input" placeholder="如 北京 / 上海 / 成都" />
               </label>
               <label class="full-span">
                 <span>兴趣标签</span>
                 <input v-model="diaryForm.interestsText" class="text-input" placeholder="摄影, 建筑, 美食" />
               </label>
-              <label class="full-span">
+              <div v-if="generatedAiDraft" class="ai-editor full-span">
+                <div class="ai-editor__header">
+                  <div>
+                    <p>Draft Editor</p>
+                    <h4>逐段编辑 AI 日记</h4>
+                  </div>
+                  <button class="ghost-btn" @click="applyAiDraft">同步草稿到正文</button>
+                </div>
+
+                <section class="ai-cover-editor">
+                  <div class="ai-cover-editor__media">
+                    <img v-if="generatedAiDraft.coverImageUrl" :src="generatedAiDraft.coverImageUrl" :alt="generatedAiDraft.title" />
+                    <div v-else class="cover-placeholder">封面图</div>
+                  </div>
+                  <div class="ai-cover-editor__fields">
+                    <label>
+                      <span>封面概括文字</span>
+                      <input v-model="generatedAiDraft.summary" class="text-input" placeholder="用一句话概括这篇日记" @input="applyAiDraft" />
+                    </label>
+                    <label>
+                      <span>封面图提示词</span>
+                      <textarea
+                        v-model="generatedAiDraft.coverImagePrompt"
+                        rows="3"
+                        class="text-area compact"
+                        placeholder="例如：纯文字旅行封面，标题概括沙河校区春日散步，清爽留白，适合日记首图"
+                      ></textarea>
+                    </label>
+                    <button class="ghost-btn" :disabled="imageRegenerating === 'cover'" @click="regenerateDraftImage('cover')">
+                      {{ imageRegenerating === 'cover' ? '生成中' : '重新生成封面' }}
+                    </button>
+                  </div>
+                </section>
+
+                <article
+                  v-for="(paragraph, index) in generatedAiDraft.paragraphs || []"
+                  :key="`paragraph-${index}`"
+                  class="ai-paragraph-editor"
+                >
+                  <div class="ai-paragraph-editor__media">
+                    <img v-if="paragraph.imageUrl" :src="paragraph.imageUrl" :alt="paragraph.heading || diaryForm.title" />
+                    <div v-else class="cover-placeholder">配图</div>
+                  </div>
+                  <div class="ai-paragraph-editor__fields">
+                    <label>
+                      <span>段落小标题</span>
+                      <input v-model="paragraph.heading" class="text-input" @input="applyAiDraft" />
+                    </label>
+                    <label>
+                      <span>段落正文</span>
+                      <textarea v-model="paragraph.text" rows="5" class="text-area compact" @input="applyAiDraft"></textarea>
+                    </label>
+                    <label>
+                      <span>配图提示词</span>
+                      <textarea v-model="paragraph.imagePrompt" rows="3" class="text-area compact"></textarea>
+                    </label>
+                    <button class="ghost-btn" :disabled="imageRegenerating === `paragraph-${index}`" @click="regenerateDraftImage('paragraph', index)">
+                      {{ imageRegenerating === `paragraph-${index}` ? '生成中' : '重新生成配图' }}
+                    </button>
+                  </div>
+                </article>
+              </div>
+              <label v-else class="full-span">
                 <span>正文</span>
                 <textarea v-model="diaryForm.content" rows="8" class="text-area" placeholder="记录路线、体验、美食和拍照心得"></textarea>
               </label>
@@ -365,13 +521,24 @@
             <div class="action-row">
               <button class="primary-btn" :disabled="!currentUser" @click="submitDiary">{{ diaryForm.id ? '保存修改' : '发布日记' }}</button>
               <button class="ghost-btn" @click="resetDiaryForm">清空表单</button>
+              <button class="ghost-btn" @click="diaryView = 'mine'">查看我的日记</button>
             </div>
           </div>
+          <div v-if="showComposeTips" class="panel compose-tips">
+            <div class="panel-header">
+              <h3>关联导航建议</h3>
+              <button class="ghost-btn" @click="showComposeTips = false">关闭</button>
+            </div>
+            <p>为了让日记能跳到准确地点，目的地请填写真实 POI 名称，例如“故宫博物院”“天坛公园”“北京邮电大学沙河校区”。</p>
+            <p>发布后点击日记卡片里的“查看推荐导航”，系统会用“城市 + 具体地点”调用高德搜索，并在地图上自动选中最匹配地点。</p>
+          </div>
+        </div>
 
+        <div v-else class="section-stack">
           <div class="panel">
             <div class="panel-header">
               <h3>我的日记列表</h3>
-              <p>这里只显示当前登录用户发布的内容。</p>
+              <button class="ghost-btn" @click="openDiaryComposer()">写新日记</button>
             </div>
             <div v-if="currentUser && myDiaries.length" class="diary-masonry compact">
               <DiaryCard
@@ -380,7 +547,7 @@
                 :diary="diary"
                 :is-mine="true"
                 :show-actions="true"
-                :show-navigate-action="canLinkDiaryToDestination(diary)"
+                :show-navigate-action="true"
                 @open="openDiaryDetail"
                 @edit="editDiary"
                 @delete="removeDiary"
@@ -393,11 +560,14 @@
       </section>
 
       <section v-if="currentSection === 'users'" class="section-stack">
-        <div class="grid-two">
-          <div class="panel">
+        <div v-if="!currentUser" class="auth-layout">
+          <div class="panel auth-panel">
             <div class="panel-header">
-              <h3>登录 / 注册</h3>
-              <p>登录后可进入“我的日记”进行发布和管理。</p>
+              <div>
+                <p>Account</p>
+                <h3>登录 / 注册</h3>
+              </div>
+              <p>登录后可发布日记、管理个人内容和维护资料。</p>
             </div>
             <div class="form-grid">
               <label>
@@ -424,16 +594,53 @@
             <div class="action-row">
               <button class="primary-btn" @click="login">登录</button>
               <button class="ghost-btn" @click="register">注册</button>
-              <button v-if="currentUser" class="ghost-btn danger" @click="logout">退出登录</button>
             </div>
+          </div>
+
+          <div class="panel auth-side-card">
+            <div class="panel-header">
+              <h3>登录后可以做什么</h3>
+            </div>
+            <div class="profile-kpi-grid">
+              <div>
+                <strong>发布日记</strong>
+                <span>记录具体地点、路线体验和美食推荐。</span>
+              </div>
+              <div>
+                <strong>管理内容</strong>
+                <span>编辑或删除自己发布的旅行日记。</span>
+              </div>
+              <div>
+                <strong>维护资料</strong>
+                <span>更新昵称、邮箱、兴趣标签和个人简介。</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div v-else class="profile-layout">
+          <div class="panel profile-overview-card">
+            <div class="profile-avatar">{{ currentUser.displayName.slice(0, 1).toUpperCase() }}</div>
+            <div class="profile-overview-body">
+              <p>Signed In</p>
+              <h3>{{ currentUser.displayName }}</h3>
+              <span>{{ currentUser.role }} · {{ currentUser.email }}</span>
+              <div class="tag-row">
+                <span v-for="tag in currentUser.interests" :key="tag" class="tag">{{ tag }}</span>
+              </div>
+            </div>
+            <button class="ghost-btn danger" @click="logout">退出登录</button>
           </div>
 
           <div class="panel">
             <div class="panel-header">
-              <h3>个人资料</h3>
-              <p>当前用户可更新昵称、邮箱、兴趣和简介。</p>
+              <div>
+                <p>Profile</p>
+                <h3>个人资料</h3>
+              </div>
+              <p>更新后会同步左侧用户卡片和本地登录信息。</p>
             </div>
-            <div v-if="currentUser" class="form-grid">
+            <div class="form-grid">
               <label>
                 <span>昵称</span>
                 <input v-model="profileForm.displayName" class="text-input" />
@@ -452,7 +659,6 @@
               </label>
               <button class="primary-btn full-span" @click="saveProfile">保存资料</button>
             </div>
-            <div v-else class="empty-state">先登录一个用户，再编辑资料。</div>
           </div>
         </div>
       </section>
@@ -461,9 +667,11 @@
       <DiaryDetailModal
         v-if="selectedDiary"
         :diary="selectedDiary"
-        :show-navigate-action="canLinkDiaryToDestination(selectedDiary)"
+        :compression="selectedDiaryCompression"
+        :show-navigate-action="true"
         @close="selectedDiary = null"
         @navigate="openDiaryDestination"
+        @rate="rateDiary"
       />
     </main>
   </div>
@@ -471,95 +679,87 @@
 
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue'
-import OpenStreetMapPanel from './components/OpenStreetMapPanel.vue'
-import DestinationCard from './components/DestinationCard.vue'
+import AmapPanel from './components/AmapPanel.vue'
 import DiaryCard from './components/DiaryCard.vue'
 import DiaryDetailModal from './components/DiaryDetailModal.vue'
+import MapPanel from './components/MapPanel.vue'
 import { api } from './services/api'
 
 const navItems = [
-  { key: 'home', label: '系统首页', desc: '平台总览' },
-  { key: 'explore', label: '推荐导航', desc: '地图与路线' },
+  { key: 'travel', label: '宏观导航', desc: '真实地图与路线' },
+  { key: 'internal', label: '内部导航', desc: '景点内部路网' },
   { key: 'diary', label: '日记中心', desc: '发布与管理' },
   { key: 'users', label: '用户中心', desc: '登录与资料' }
 ]
 
-const currentSection = ref('home')
+const currentSection = ref('travel')
 const message = ref('')
-const interest = ref('摄影')
-const globalSearchQuery = ref('北京邮电大学沙河校区')
+const city = ref('北京')
+const keyword = ref('热门景点')
+const amapConfig = ref(null)
+const scenicPlaces = ref([])
+const selectedPlace = ref(null)
+const foods = ref([])
+const route = ref(null)
+const originId = ref('')
+const destinationId = ref('')
+const loading = ref(false)
+const foodLoading = ref(false)
+const routing = ref(false)
+const aiDiaryGenerating = ref(false)
+const imageRegenerating = ref('')
+const internalLoading = ref(false)
+const internalRouting = ref(false)
+const internalNearbyLoading = ref(false)
+const internalSite = ref(null)
+const internalMap = ref({})
+const internalRoute = ref(null)
+const internalNearby = ref([])
+const internalFacilityCategory = ref('')
+
+const internalResolveForm = reactive({
+  name: '颐和园',
+  city: '北京',
+  lat: 39.999704,
+  lon: 116.275248
+})
+
+const internalRouteForm = reactive({
+  startNodeId: '',
+  targetNodeId: '',
+  viaText: '',
+  strategy: 'distance',
+  mode: 'walking',
+  algorithm: 'astar',
+  returnToStart: false
+})
+
 const diaryQuery = ref('')
 const diaryView = ref('feed')
-const selectedDiaryRegion = ref('北京邮电大学')
-const mapQuery = ref('北京邮电大学沙河校区')
-const mapProvider = ref(null)
-const mapSearchResults = ref([])
-const selectedMapPlaceId = ref(null)
-const routeSamples = ref([])
-const selectedDestination = ref(null)
-
-const home = reactive({
-  metrics: {},
-  recommendedSpots: [],
-  recommendedFoods: [],
-  recommendedDiaries: [],
-  activeUsers: []
-})
-const mapData = reactive({ nodes: [], edges: [], namedNodes: {}, geoPoints: {} })
-const route = reactive({ segments: [], totalDistance: 0, totalMinutes: 0, path: [] })
-const spots = ref([])
-const nearby = ref([])
-const foods = ref([])
-const users = ref([])
+const selectedDiaryRegion = ref('')
 const diaryList = ref([])
 const currentUser = ref(loadStoredUser())
 const selectedDiary = ref(null)
-const currentLocation = ref(null)
-const locating = ref(false)
-const locationStatus = ref(null)
-const foodCuisine = ref('')
-const foodOrderBy = ref('rating')
-
-const destinations = ref([
-  {
-    id: 'bupt',
-    title: '北京邮电大学沙河校区',
-    description: '包含沙河校区与周边区域的地图展示、导航样例、路线规划与设施查询。',
-    region: '北京昌平',
-    mode: '校园导航',
-    badge: '已开放',
-    tags: ['沙河校区', '路径规划', '真实点位'],
-    available: true,
-    mapQuery: '北京邮电大学沙河校区'
-  },
-  {
-    id: 'future-1',
-    title: '待扩展景点',
-    description: '后续可在这里补充新的校园或景区目的地导航页。',
-    region: '预留',
-    mode: '景区导航',
-    badge: '预留',
-    tags: ['可扩展', '多景点', '统一模板'],
-    available: false,
-    mapQuery: ''
-  }
-])
-
-const activeDestinations = computed(() => destinations.value.filter((item) => item.available))
-
-const planner = reactive({
-  startId: '',
-  endId: '',
-  strategy: 'distance',
-  algorithm: 'dijkstra'
-})
+const selectedDiaryCompression = ref(null)
+const generatedAiDraft = ref(null)
+const showComposeTips = ref(true)
 
 const diaryForm = reactive({
   id: '',
   title: '',
+  city: '',
   destination: '',
   content: '',
-  interestsText: ''
+  interestsText: '',
+  media: []
+})
+
+const aiDiaryForm = reactive({
+  topic: '',
+  targetAudience: '',
+  tone: '轻松治愈',
+  publishScenario: '小红书',
+  imageCount: 3
 })
 
 const authForm = reactive({
@@ -577,20 +777,32 @@ const profileForm = reactive({
   bio: ''
 })
 
-const plannerOptions = computed(() =>
-  mapData.nodes
-    .filter((node) => node.type !== 'junction')
-    .sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'))
-)
-const homeCampusDiaries = computed(() => home.recommendedDiaries.filter(isBuptDiary))
-const campusDiaryList = computed(() => diaryList.value.filter(isBuptDiary))
+const configWarning = computed(() => {
+  if (!amapConfig.value) return ''
+  if (!amapConfig.value.jsApiKey && !amapConfig.value.webServiceReady) {
+    return '请配置 AMAP_JS_API_KEY 和 AMAP_WEB_SERVICE_KEY 环境变量后启动后端。'
+  }
+  if (!amapConfig.value.jsApiKey) return '地图展示需要配置 AMAP_JS_API_KEY。'
+  if (!amapConfig.value.webServiceReady) return '真实地点搜索与路线规划需要配置 AMAP_WEB_SERVICE_KEY。'
+  return ''
+})
+
+const originPlace = computed(() => findPlace(originId.value))
+const destinationPlace = computed(() => findPlace(destinationId.value))
+const canRoute = computed(() => originPlace.value && destinationPlace.value && originId.value !== destinationId.value)
+const mapPlaces = computed(() => {
+  const merged = [...scenicPlaces.value]
+  foods.value.slice(0, 8).forEach((food) => {
+    if (!merged.some((item) => item.id === food.id)) merged.push(food)
+  })
+  return merged
+})
 const diaryRegions = computed(() =>
-  [...new Set(campusDiaryList.value.map((item) => item.destination))].sort((a, b) => a.localeCompare(b, 'zh-CN'))
+  [...new Set(diaryList.value.map((item) => item.destination).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'zh-CN'))
 )
 const publicDiaryFeed = computed(() =>
-  campusDiaryList.value.filter((diary) => {
-    const regionMatch =
-      !selectedDiaryRegion.value || selectedDiaryRegion.value === '北京邮电大学' || diary.destination === selectedDiaryRegion.value
+  diaryList.value.filter((diary) => {
+    const regionMatch = !selectedDiaryRegion.value || diary.destination === selectedDiaryRegion.value
     const query = diaryQuery.value.trim().toLowerCase()
     const queryMatch =
       !query ||
@@ -601,17 +813,19 @@ const publicDiaryFeed = computed(() =>
     return regionMatch && queryMatch
   })
 )
-const relatedDestinationDiaries = computed(() => {
-  if (!selectedDestination.value) return []
-  return diaryList.value
-    .filter((diary) => destinationMatchesDiary(selectedDestination.value, diary))
-    .sort((a, b) => b.popularity - a.popularity)
-    .slice(0, 4)
-})
 const myDiaries = computed(() => {
   if (!currentUser.value) return []
   return diaryList.value.filter((diary) => diary.author === currentUser.value.displayName)
 })
+const internalQuality = computed(() => internalSite.value?.quality || internalMap.value?.quality || {})
+const internalNamedNodes = computed(() => {
+  const nodes = internalMap.value.nodes || []
+  return nodes.filter((node) => node.type !== 'junction').slice(0, 120)
+})
+const internalFacilityCategories = computed(() =>
+  [...new Set((internalMap.value.facilities || []).map((facility) => facility.category).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'zh-CN'))
+)
+const canPlanInternalRoute = computed(() => internalSite.value?.canNavigate && internalRouteForm.startNodeId && internalRouteForm.targetNodeId)
 
 function loadStoredUser() {
   try {
@@ -637,70 +851,11 @@ function interestsFromText(text) {
     .filter(Boolean)
 }
 
-function formatTourPlaceholder(index) {
-  return `tour-${String(index + 1).padStart(3, '0')}`
-}
-
-function formatFacilityDistance(item) {
-  const distance = Number(item.distance || 0)
-  const label = distance >= 1000 ? `${(distance / 1000).toFixed(2)}km` : `${distance.toFixed(1)}m`
-  return item.distanceType === 'real' ? `${label}（真实距离）` : `${label}（道路距离）`
-}
-
-function formatMapTypeLabel(item) {
-  const typeMap = {
-    junction: '道路节点',
-    building: '建筑',
-    gate: '校门',
-    station: '地铁站',
-    canteen: '食堂',
-    hospital: '医院',
-    library: '图书馆',
-    classroom: '教学楼',
-    center: '校区中心'
-  }
-
-  return typeMap[item.type] || '地点'
-}
-
-function normalizeMapSearchResults(results) {
-  return results.map((item) => ({
-    ...item,
-    typeLabel: formatMapTypeLabel(item)
-  }))
-}
-
-function normalizeText(value) {
-  return (value || '').replace(/\s+/g, '').toLowerCase()
-}
-
-function destinationMatchesDiary(destination, diary) {
-  if (!destination || !diary) return false
-  const destinationText = normalizeText(destination.title)
-  const diaryText = normalizeText(diary.destination)
-  return (
-    diaryText.includes('北京邮电大学') ||
-    diaryText.includes('沙河校区') ||
-    destinationText.includes(diaryText) ||
-    diaryText.includes(destinationText)
-  )
-}
-
-function isBuptDiary(diary) {
-  if (!diary) return false
-  const searchable = normalizeText(
-    `${diary.id || ''} ${diary.title || ''} ${diary.destination || ''} ${diary.content || ''} ${(diary.interests || []).join(' ')}`
-  )
-  return (
-    searchable.includes('d_bupt') ||
-    searchable.includes('北京邮电大学') ||
-    searchable.includes('北邮') ||
-    searchable.includes('沙河校区')
-  )
-}
-
-function canLinkDiaryToDestination(diary) {
-  return activeDestinations.value.some((destination) => destinationMatchesDiary(destination, diary))
+function apiErrorMessage(error, fallback = '操作失败，请稍后重试') {
+  if (error?.status === 400) return error.message || '请求参数有误'
+  if (error?.status === 404) return error.message || fallback
+  if (error?.status === 409) return error.message || '数据已存在'
+  return error?.message || fallback
 }
 
 function flash(text) {
@@ -708,7 +863,63 @@ function flash(text) {
   window.clearTimeout(flash.timer)
   flash.timer = window.setTimeout(() => {
     message.value = ''
-  }, 2500)
+  }, 2600)
+}
+
+function point(place) {
+  return `${place.lon},${place.lat}`
+}
+
+function findPlace(id) {
+  return scenicPlaces.value.find((place) => place.id === id)
+}
+
+function compactAddress(place) {
+  return [place.cityName, place.district, place.address].filter(Boolean).join(' · ') || '暂无地址'
+}
+
+function guessDiaryCity(diary) {
+  const text = `${diary.destination || ''} ${diary.title || ''} ${diary.content || ''}`
+  const cities = ['北京', '上海', '广州', '深圳', '成都', '杭州', '南京', '西安', '重庆', '武汉', '苏州', '天津']
+  return cities.find((item) => text.includes(item)) || city.value || '北京'
+}
+
+function diaryNavigationKeyword(diary) {
+  const destination = (diary.destination || '').trim()
+  if (destination) return destination
+  return (diary.title || '').replace(/旅行|日记|打卡|路线|体验|记录/g, '').trim() || diary.title
+}
+
+function placeMatchScore(place, query) {
+  const name = place.name || ''
+  const address = `${place.address || ''}${place.district || ''}${place.cityName || ''}`
+  let score = 0
+  if (name === query) score += 100
+  if (name.includes(query) || query.includes(name)) score += 45
+  for (const token of query.split(/\s+|、|，|,|和|与/).filter(Boolean)) {
+    if (name.includes(token)) score += 18
+    if (address.includes(token)) score += 6
+  }
+  return score
+}
+
+function selectBestPlaceForDiary(diary, places) {
+  const query = diaryNavigationKeyword(diary)
+  return [...places].sort((a, b) => placeMatchScore(b, query) - placeMatchScore(a, query))[0] || null
+}
+
+function formatDistance(value) {
+  const distance = Number(value || 0)
+  return distance >= 1000 ? `${(distance / 1000).toFixed(2)} km` : `${Math.round(distance)} m`
+}
+
+function formatDuration(value) {
+  const minutes = Math.max(1, Math.round(Number(value || 0) / 60))
+  return `${minutes} 分钟`
+}
+
+function formatScore(value) {
+  return value == null ? '暂无' : Number(value).toFixed(1)
 }
 
 function syncCurrentUserForms() {
@@ -721,266 +932,240 @@ function syncCurrentUserForms() {
   }
   profileForm.displayName = currentUser.value.displayName
   profileForm.email = currentUser.value.email
-  profileForm.interestsText = currentUser.value.interests.join(', ')
+  profileForm.interestsText = (currentUser.value.interests || []).join(', ')
   profileForm.bio = currentUser.value.bio || ''
 }
 
-function openDestination(destination) {
-  selectedDestination.value = destination
-  if (destination.mapQuery) {
-    mapQuery.value = destination.mapQuery
-    searchOpenMap()
-  }
-}
-
-function openRelatedDiariesForDestination(destination) {
-  currentSection.value = 'diary'
-  diaryView.value = 'feed'
-  selectedDiaryRegion.value = destination.title.includes('北京邮电大学') ? '北京邮电大学' : destination.title
-  diaryQuery.value = destination.title.includes('北京邮电大学') ? '北京邮电大学' : destination.title
-  selectedDiary.value = null
-  flash(`已切换到 ${selectedDiaryRegion.value} 相关日记`)
-}
-
-function openDiaryFromHome(diary) {
-  currentSection.value = 'diary'
-  diaryView.value = 'feed'
-  selectedDiaryRegion.value = '北京邮电大学'
-  diaryQuery.value = ''
-  selectedDiary.value = diary
-}
-
-function closeDestination() {
-  selectedDestination.value = null
-}
-
 async function bootstrap() {
-  const [homeData, mapPayload, userList, provider, samples] = await Promise.all([
-    api.homeOverview(),
-    api.mapData(),
-    api.users(),
-    api.mapProvider(),
-    api.routeSamples()
-  ])
-  Object.assign(home, homeData)
-  mapData.nodes = mapPayload.nodes
-  mapData.edges = mapPayload.edges
-  mapData.namedNodes = mapPayload.namedNodes || {}
-  mapData.geoPoints = mapPayload.geoPoints || {}
-  users.value = userList
-  mapProvider.value = provider
-  routeSamples.value = samples
-  if (samples.length) {
-    planner.startId = samples[0].startId
-    planner.endId = samples[0].endId
-    planner.strategy = samples[0].strategy
-    planner.algorithm = samples[0].algorithm
-    Object.assign(route, samples[0].preview)
-  } else if (plannerOptions.value.length >= 2) {
-    planner.startId = plannerOptions.value[0].id
-    planner.endId = plannerOptions.value[1].id
-  }
+  amapConfig.value = await api.amapConfig()
   syncCurrentUserForms()
-  await Promise.all([refreshCoreData(), loadDiaryList(), searchOpenMap()])
-  if (!samples.length) {
-    await loadRoute()
-  }
+  await Promise.all([loadScenicPlaces(), loadDiaryList()])
 }
 
-async function refreshCoreData() {
-  const [spotList, foodList] = await Promise.all([
-    api.recommendSpots(interest.value),
-    api.recommendFoods(foodCuisine.value, foodOrderBy.value, planner.startId)
-  ])
-  spots.value = spotList
-  foods.value = foodList
-}
-
-async function loadFoodRecommendations() {
-  foods.value = await api.recommendFoods(foodCuisine.value, foodOrderBy.value, planner.startId)
-}
-
-async function handleGlobalSearch() {
-  const query = globalSearchQuery.value.trim()
-  if (!query) {
-    flash('请输入要搜索的内容')
-    return
-  }
-
-  const matchedDestination = destinations.value.find((item) =>
-    [item.title, item.description, item.mapQuery].some((text) => text && text.includes(query))
-  )
-
-  if (matchedDestination?.available) {
-    currentSection.value = 'explore'
-    openDestination(matchedDestination)
-    flash(`已打开 ${matchedDestination.title}`)
-    return
-  }
-
-  if (currentSection.value === 'diary') {
-    diaryQuery.value = query
-    await searchDiaryList()
-    flash('已在日记广场中搜索')
-    return
-  }
-
-  if (currentSection.value === 'explore' && selectedDestination.value) {
-    mapQuery.value = query
-    await searchOpenMap()
-    flash('已在地图中搜索地点')
-    return
-  }
-
-  interest.value = query
-  await refreshCoreData()
-  flash('已更新推荐结果')
-}
-
-async function loadRoute() {
-  if (!planner.startId || !planner.endId) {
-    return
-  }
-  const routeData = await api.planRoute({
-    startId: planner.startId,
-    endId: planner.endId,
-    strategy: planner.strategy,
-    algorithm: planner.algorithm
-  })
-  Object.assign(route, routeData)
-  nearby.value = await api.nearbyFacilities(planner.startId, currentLocation.value)
-  await loadFoodRecommendations()
-}
-
-function applyRouteSample(sample) {
-  planner.startId = sample.startId
-  planner.endId = sample.endId
-  planner.strategy = sample.strategy
-  planner.algorithm = sample.algorithm
-  Object.assign(route, sample.preview)
-  flash(`已加载样例路线：${sample.title}`)
-}
-
-async function searchOpenMap() {
-  if (!mapQuery.value.trim()) {
-    mapSearchResults.value = []
-    selectedMapPlaceId.value = null
-    return
-  }
-  mapSearchResults.value = normalizeMapSearchResults(await api.mapSearch(mapQuery.value))
-  selectedMapPlaceId.value = mapSearchResults.value[0]?.placeId ?? null
-}
-
-function setLocationStatus(type, text) {
-  locationStatus.value = { type, text }
-}
-
-function geolocationErrorMessage(error) {
-  if (error?.code === 1) {
-    return '定位权限被拒绝，请在浏览器地址栏左侧的位置权限中改为允许。'
-  }
-  if (error?.code === 2) {
-    return '浏览器已获得权限，但系统暂时无法提供坐标。请检查 Windows 定位服务、Wi-Fi 或网络定位。'
-  }
-  if (error?.code === 3) {
-    return '定位请求超时，请确认系统定位服务可用后重试。'
-  }
-  return '定位失败，请检查浏览器和系统定位权限。'
-}
-
-async function readGeolocationPermission() {
-  if (!navigator.permissions?.query) {
-    return 'unknown'
-  }
+async function loadScenicPlaces() {
+  loading.value = true
+  route.value = null
   try {
-    const result = await navigator.permissions.query({ name: 'geolocation' })
-    return result.state
-  } catch {
-    return 'unknown'
-  }
-}
-
-function getCurrentPosition() {
-  return new Promise((resolve, reject) => {
-    navigator.geolocation.getCurrentPosition(resolve, reject, {
-      enableHighAccuracy: true,
-      timeout: 15000,
-      maximumAge: 30000
-    })
-  })
-}
-
-async function useCurrentLocation() {
-  locationStatus.value = null
-  if (!navigator.geolocation) {
-    const text = '当前浏览器不支持定位功能'
-    setLocationStatus('error', text)
-    flash(text)
-    return
-  }
-  if (!window.isSecureContext) {
-    const text = '当前页面不是安全上下文。请使用 localhost、127.0.0.1 或 HTTPS 访问后再定位。'
-    setLocationStatus('error', text)
-    flash(text)
-    return
-  }
-  locating.value = true
-  const permissionState = await readGeolocationPermission()
-  if (permissionState === 'denied') {
-    const text = '浏览器定位权限当前为“已阻止”，请在地址栏左侧重新允许位置权限。'
-    setLocationStatus('error', text)
-    flash(text)
-    locating.value = false
-    return
-  }
-
-  setLocationStatus('info', permissionState === 'granted' ? '浏览器已允许定位，正在读取坐标...' : '等待浏览器授权并读取坐标...')
-  let position
-  try {
-    position = await getCurrentPosition()
-  } catch (error) {
-    const text = geolocationErrorMessage(error)
-    setLocationStatus('error', text)
-    flash(text)
-    console.error(error)
-    locating.value = false
-    return
-  }
-
-  try {
-    const { latitude, longitude, accuracy } = position.coords
-    setLocationStatus('info', `已获得坐标 ${latitude.toFixed(6)}, ${longitude.toFixed(6)}，正在映射到校园路网...`)
-    const context = await api.currentLocationContext(latitude, longitude)
-    currentLocation.value = {
-      lat: latitude,
-      lon: longitude,
-      accuracy,
-      mappedNodeId: context.mappedNodeId,
-      mappedNodeName: context.mappedNodeName,
-      mappedDistance: context.mappedDistance,
-      mappedPoint: context.mappedPoint
+    scenicPlaces.value = await api.amapScenic(keyword.value, city.value, 15)
+    selectedPlace.value = scenicPlaces.value[0] || null
+    originId.value = scenicPlaces.value[0]?.id || ''
+    destinationId.value = scenicPlaces.value[1]?.id || ''
+    foods.value = []
+    if (selectedPlace.value) {
+      await loadFoods()
+      flash(`已加载 ${scenicPlaces.value.length} 个真实地点`)
+    } else {
+      flash('没有找到相关地点，请换一个关键词')
     }
-    planner.startId = context.mappedNodeId
-    nearby.value = context.nearby || []
-    await loadFoodRecommendations()
-    if (planner.endId) {
-      await loadRoute()
-    }
-    setLocationStatus('success', `定位成功：精度约 ${Math.round(accuracy)} 米，已映射到 ${context.mappedNodeName}`)
-    flash(`已定位到 ${context.mappedNodeName}`)
   } catch (error) {
-    const text = '已获得浏览器定位，但后端校园路网映射失败。请确认后端 8080 服务已启动，前端通过 /api 代理访问。'
-    setLocationStatus('error', text)
-    flash(text)
     console.error(error)
+    flash(apiErrorMessage(error, '地点搜索失败'))
   } finally {
-    locating.value = false
+    loading.value = false
+  }
+}
+
+async function searchDiaryLinkedPlaces(diary) {
+  const targetCity = guessDiaryCity(diary)
+  const targetKeyword = diaryNavigationKeyword(diary)
+  city.value = targetCity
+  keyword.value = targetKeyword
+  loading.value = true
+  route.value = null
+  try {
+    scenicPlaces.value = await api.amapScenic(targetKeyword, targetCity, 15)
+    const best = selectBestPlaceForDiary(diary, scenicPlaces.value)
+    selectedPlace.value = best || scenicPlaces.value[0] || null
+    originId.value = selectedPlace.value?.id || ''
+    destinationId.value = scenicPlaces.value.find((item) => item.id !== originId.value)?.id || ''
+    foods.value = []
+    if (selectedPlace.value) {
+      await loadFoods()
+      flash(`已关联到具体地点：${selectedPlace.value.name}`)
+    } else {
+      flash(`没有找到与“${targetKeyword}”匹配的高德地点`)
+    }
+  } catch (error) {
+    console.error(error)
+    flash(apiErrorMessage(error, '日记关联导航失败'))
+  } finally {
+    loading.value = false
+  }
+}
+
+async function selectPlace(place) {
+  selectedPlace.value = place
+  if (scenicPlaces.value.some((item) => item.id === place.id)) {
+    if (!originId.value) originId.value = place.id
+  }
+  await loadFoods()
+}
+
+function setRoutePoint(type, place) {
+  if (type === 'origin') {
+    originId.value = place.id
+  } else {
+    destinationId.value = place.id
+  }
+  selectedPlace.value = place
+  route.value = null
+  flash(`已将 ${place.name} 设为${type === 'origin' ? '起点' : '终点'}`)
+}
+
+async function enterInternalNavigation(place) {
+  selectedPlace.value = place
+  internalResolveForm.name = place.name
+  internalResolveForm.city = place.cityName || city.value
+  internalResolveForm.lat = place.lat
+  internalResolveForm.lon = place.lon
+  currentSection.value = 'internal'
+  await resolveInternalSite()
+}
+
+async function resolveInternalSite() {
+  if (!internalResolveForm.name.trim() || !internalResolveForm.lat || !internalResolveForm.lon) {
+    flash('请先提供景点名称和中心坐标')
+    return
+  }
+  internalLoading.value = true
+  internalRoute.value = null
+  internalNearby.value = []
+  try {
+    internalSite.value = await api.resolveInternalSite({
+      name: internalResolveForm.name.trim(),
+      city: internalResolveForm.city || city.value,
+      lat: Number(internalResolveForm.lat),
+      lon: Number(internalResolveForm.lon),
+      source: 'amap'
+    })
+    await loadInternalMap()
+    if (internalSite.value.status === 'ready') {
+      flash(`内部地图已构建：${internalSite.value.name}`)
+    } else {
+      flash('公开内部路网数据不足，可查看质量报告或更换景点')
+    }
+  } catch (error) {
+    console.error(error)
+    flash(apiErrorMessage(error, '内部地图构建失败'))
+  } finally {
+    internalLoading.value = false
+  }
+}
+
+async function loadInternalMap() {
+  if (!internalSite.value?.siteId) return
+  internalMap.value = await api.internalMap(internalSite.value.siteId)
+  const firstNamed = internalNamedNodes.value[0]
+  const secondNamed = internalNamedNodes.value.find((node) => node.id !== firstNamed?.id)
+  const nodeIds = new Set(internalNamedNodes.value.map((node) => node.id))
+  internalRouteForm.startNodeId = nodeIds.has(internalRouteForm.startNodeId) ? internalRouteForm.startNodeId : firstNamed?.id || ''
+  internalRouteForm.targetNodeId = nodeIds.has(internalRouteForm.targetNodeId) ? internalRouteForm.targetNodeId : secondNamed?.id || ''
+}
+
+function internalNodeByName(name) {
+  const normalized = name.trim().toLowerCase()
+  return internalNamedNodes.value.find((node) => node.name.toLowerCase().includes(normalized))
+}
+
+async function planInternalRoute() {
+  if (!canPlanInternalRoute.value) {
+    flash('请先构建可导航的内部地图并选择起终点')
+    return
+  }
+  internalRouting.value = true
+  try {
+    const viaIds = internalRouteForm.viaText
+      .split(/[,，、]/)
+      .map((item) => internalNodeByName(item)?.id)
+      .filter(Boolean)
+    internalRoute.value = await api.internalRoute(internalSite.value.siteId, {
+      startNodeId: internalRouteForm.startNodeId,
+      targetNodeIds: [...viaIds, internalRouteForm.targetNodeId],
+      returnToStart: internalRouteForm.returnToStart,
+      strategy: internalRouteForm.strategy,
+      mode: internalRouteForm.mode,
+      algorithm: internalRouteForm.algorithm
+    })
+    flash('内部路线已规划')
+  } catch (error) {
+    console.error(error)
+    flash(apiErrorMessage(error, '内部路线规划失败'))
+  } finally {
+    internalRouting.value = false
+  }
+}
+
+async function loadInternalNearby() {
+  if (!internalSite.value?.siteId || !internalRouteForm.startNodeId) return
+  internalNearbyLoading.value = true
+  try {
+    internalNearby.value = await api.internalNearby(
+      internalSite.value.siteId,
+      internalRouteForm.startNodeId,
+      internalFacilityCategory.value,
+      '',
+      10
+    )
+    flash('附近设施已按内部路网距离排序')
+  } catch (error) {
+    console.error(error)
+    flash(apiErrorMessage(error, '附近设施查询失败'))
+  } finally {
+    internalNearbyLoading.value = false
+  }
+}
+
+async function loadFoods() {
+  if (!selectedPlace.value) return
+  foodLoading.value = true
+  try {
+    foods.value = await api.amapFoods('美食', city.value, point(selectedPlace.value), 12)
+  } catch (error) {
+    console.error(error)
+    flash(apiErrorMessage(error, '美食加载失败'))
+  } finally {
+    foodLoading.value = false
+  }
+}
+
+async function planRoute() {
+  if (!canRoute.value) {
+    flash('请先选择不同的起点和终点')
+    return
+  }
+  routing.value = true
+  try {
+    route.value = await api.amapWalkingRoute(point(originPlace.value), point(destinationPlace.value))
+    selectedPlace.value = destinationPlace.value
+    flash(`已规划：${originPlace.value.name} 到 ${destinationPlace.value.name}`)
+  } catch (error) {
+    console.error(error)
+    flash(apiErrorMessage(error, '路线规划失败'))
+  } finally {
+    routing.value = false
+  }
+}
+
+async function rateFood(food, score) {
+  try {
+    const summary = await api.rateAmapFood({
+      placeId: food.id,
+      placeName: food.name,
+      score
+    })
+    foods.value = foods.value.map((item) =>
+      item.id === food.id ? { ...item, userRating: summary.userRating, userRatingCount: summary.userRatingCount } : item
+    )
+    flash(`已为 ${food.name} 评分 ${score} 分`)
+  } catch (error) {
+    console.error(error)
+    flash(apiErrorMessage(error, '评分失败'))
   }
 }
 
 async function loadDiaryList() {
   const result = await api.listDiaries()
-  diaryList.value = result.items.filter(isBuptDiary)
+  diaryList.value = result.items
 }
 
 async function searchDiaryList() {
@@ -989,29 +1174,168 @@ async function searchDiaryList() {
     return
   }
   const result = await api.searchDiaries(diaryQuery.value)
-  diaryList.value = result.items.filter(isBuptDiary)
+  diaryList.value = result.items
+}
+
+async function generateAiDiary() {
+  if (!currentUser.value) {
+    flash('请先登录后再使用 AI 日记')
+    currentSection.value = 'users'
+    return
+  }
+  if (!aiDiaryForm.topic.trim() || !aiDiaryForm.targetAudience.trim()) {
+    flash('请填写内容主题和目标受众')
+    return
+  }
+  aiDiaryGenerating.value = true
+  try {
+    generatedAiDraft.value = await api.generateAiDiary({
+      topic: `${aiDiaryForm.topic.trim()}。请一定生成一张封面图，封面可以采用纯文字版式，文字需概括整篇日记内容。`,
+      targetAudience: aiDiaryForm.targetAudience.trim(),
+      tone: aiDiaryForm.tone,
+      publishScenario: aiDiaryForm.publishScenario,
+      imageCount: Number(aiDiaryForm.imageCount || 0)
+    })
+    ensureDraftCoverPrompt(generatedAiDraft.value)
+    applyAiDraft()
+    flash('AI 日记草稿已生成')
+  } catch (error) {
+    console.error(error)
+    flash(apiErrorMessage(error, 'AI 日记生成失败'))
+  } finally {
+    aiDiaryGenerating.value = false
+  }
+}
+
+function applyAiDraft() {
+  if (!generatedAiDraft.value) return
+  const draft = generatedAiDraft.value
+  ensureDraftCoverPrompt(draft)
+  if (!draft.coverImageUrl) {
+    draft.coverImageUrl = textCoverUrl(draft)
+  }
+  diaryForm.title = draft.title || diaryForm.title
+  diaryForm.content = buildDraftContent(draft) || draft.content || diaryForm.content
+  diaryForm.interestsText = (draft.tags || []).join(', ')
+  diaryForm.media = draftImages(draft)
+}
+
+function ensureDraftCoverPrompt(draft) {
+  if (!draft) return
+  if (!draft.coverImagePrompt) {
+    const summary = draft.summary || draft.title || aiDiaryForm.topic
+    draft.coverImagePrompt = `纯文字旅行日记封面，主文字为“${summary}”，清爽排版，留白充足，适合作为文章首图`
+  }
+}
+
+function buildDraftContent(draft) {
+  const lines = []
+  if (draft.summary) lines.push(draft.summary)
+  for (const paragraph of draft.paragraphs || []) {
+    if (paragraph.heading) lines.push(paragraph.heading)
+    if (paragraph.text) lines.push(paragraph.text)
+  }
+  return lines.join('\n\n')
+}
+
+function draftImages(draft) {
+  return [draft.coverImageUrl, ...(draft.paragraphs || []).map((item) => item.imageUrl)].filter(Boolean)
+}
+
+function textCoverUrl(draft) {
+  const title = draft.summary || draft.title || aiDiaryForm.topic || '旅行日记'
+  const subtitle = draft.title && draft.title !== title ? draft.title : 'AI Travel Diary'
+  const svg = `
+    <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="900" viewBox="0 0 1200 900">
+      <rect width="1200" height="900" fill="#f3f7f1"/>
+      <rect x="78" y="76" width="1044" height="748" rx="34" fill="#ffffff" stroke="#d6e1d7" stroke-width="6"/>
+      <text x="600" y="392" text-anchor="middle" font-family="Microsoft YaHei, PingFang SC, Arial" font-size="78" font-weight="800" fill="#20322d">${escapeSvgText(title).slice(0, 34)}</text>
+      <text x="600" y="492" text-anchor="middle" font-family="Inter, Arial" font-size="34" font-weight="700" fill="#246f5b">${escapeSvgText(subtitle).slice(0, 42)}</text>
+      <text x="600" y="660" text-anchor="middle" font-family="Inter, Arial" font-size="28" fill="#6b7c73">TRAVEL NOTE</text>
+    </svg>
+  `
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`
+}
+
+function escapeSvgText(text) {
+  return String(text || '').replace(/[&<>"']/g, (char) => {
+    const entities = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' }
+    return entities[char]
+  })
+}
+
+function firstDraftImage(draft) {
+  return draft?.coverImageUrl || draft?.paragraphs?.find((item) => item.imageUrl)?.imageUrl || ''
+}
+
+async function regenerateDraftImage(type, index = 0) {
+  if (!generatedAiDraft.value) return
+  const draft = generatedAiDraft.value
+  const target = type === 'cover' ? draft : draft.paragraphs?.[index]
+  const prompt = type === 'cover' ? draft.coverImagePrompt : target?.imagePrompt
+  if (!prompt?.trim()) {
+    flash('请先填写图片提示词')
+    return
+  }
+
+  const key = type === 'cover' ? 'cover' : `paragraph-${index}`
+  imageRegenerating.value = key
+  try {
+    const imageDraft = await api.generateAiDiary({
+      topic: prompt.trim(),
+      targetAudience: aiDiaryForm.targetAudience.trim() || '旅行日记读者',
+      tone: '图片生成提示词',
+      publishScenario: '日记配图',
+      imageCount: 1
+    })
+    const nextImage = firstDraftImage(imageDraft)
+    if (!nextImage) {
+      flash('没有拿到新的图片，请调整提示词后再试')
+      return
+    }
+    if (type === 'cover') {
+      draft.coverImageUrl = nextImage
+    } else if (target) {
+      target.imageUrl = nextImage
+    }
+    applyAiDraft()
+    flash(type === 'cover' ? '封面图已更新' : '段落配图已更新')
+  } catch (error) {
+    console.error(error)
+    flash(apiErrorMessage(error, '图片重新生成失败'))
+  } finally {
+    imageRegenerating.value = ''
+  }
 }
 
 function resetDiaryFeed() {
   diaryQuery.value = ''
-  selectedDiaryRegion.value = '北京邮电大学'
+  selectedDiaryRegion.value = ''
   loadDiaryList()
 }
 
 async function openDiaryDetail(diary) {
-  selectedDiary.value = await api.getDiary(diary.id)
+  selectedDiary.value = await api.viewDiary(diary.id)
+  selectedDiaryCompression.value = await api.diaryCompression(diary.id)
+  await loadDiaryList()
 }
 
-function openDiaryDestination(diary) {
-  const matchedDestination = activeDestinations.value.find((destination) => destinationMatchesDiary(destination, diary))
-  if (!matchedDestination) {
-    flash('当前日记暂未关联推荐导航页面')
-    return
+async function rateDiary(score) {
+  if (!selectedDiary.value) return
+  try {
+    selectedDiary.value = await api.rateDiary(selectedDiary.value.id, score)
+    await loadDiaryList()
+    flash(`已为日记评分 ${score} 分`)
+  } catch (error) {
+    console.error(error)
+    flash(apiErrorMessage(error, '日记评分失败'))
   }
+}
+
+async function openDiaryDestination(diary) {
   selectedDiary.value = null
-  currentSection.value = 'explore'
-  openDestination(matchedDestination)
-  flash(`已打开 ${matchedDestination.title} 推荐导航页`)
+  currentSection.value = 'travel'
+  await searchDiaryLinkedPlaces(diary)
 }
 
 async function submitDiary() {
@@ -1020,24 +1344,34 @@ async function submitDiary() {
     currentSection.value = 'users'
     return
   }
+  const destinationText = [diaryForm.city, diaryForm.destination]
+    .map((item) => item.trim())
+    .filter(Boolean)
+    .filter((item, index, values) => index === 0 || !item.includes(values[0]))
+    .join(' ')
   const payload = {
     title: diaryForm.title,
-    destination: diaryForm.destination,
+    destination: destinationText || diaryForm.destination,
     author: currentUser.value.displayName,
     content: diaryForm.content,
-    media: [],
+    media: diaryForm.media || [],
     interests: interestsFromText(diaryForm.interestsText)
   }
-  if (diaryForm.id) {
-    await api.updateDiary(diaryForm.id, payload)
-    flash('日记已更新')
-  } else {
-    await api.createDiary(payload)
-    flash('日记已发布')
+  try {
+    if (diaryForm.id) {
+      await api.updateDiary(diaryForm.id, payload)
+      flash('日记已更新')
+    } else {
+      await api.createDiary(payload)
+      flash('日记已发布')
+    }
+    resetDiaryForm()
+    await loadDiaryList()
+    diaryView.value = 'mine'
+  } catch (error) {
+    console.error(error)
+    flash(apiErrorMessage(error, '日记保存失败'))
   }
-  resetDiaryForm()
-  await loadDiaryList()
-  diaryView.value = 'mine'
 }
 
 function editDiary(diary) {
@@ -1047,17 +1381,36 @@ function editDiary(diary) {
   }
   diaryForm.id = diary.id
   diaryForm.title = diary.title
+  diaryForm.city = guessDiaryCity(diary)
   diaryForm.destination = diary.destination
   diaryForm.content = diary.content
   diaryForm.interestsText = (diary.interests || []).join(', ')
+  diaryForm.media = diary.media || []
+  diaryView.value = 'create'
 }
 
 function resetDiaryForm() {
   diaryForm.id = ''
   diaryForm.title = ''
+  diaryForm.city = ''
   diaryForm.destination = ''
   diaryForm.content = ''
   diaryForm.interestsText = ''
+  diaryForm.media = []
+  generatedAiDraft.value = null
+}
+
+function openDiaryComposer() {
+  if (!currentUser.value) {
+    currentSection.value = 'users'
+    flash('请先登录后再发布日记')
+    return
+  }
+  if (!diaryForm.id) {
+    resetDiaryForm()
+  }
+  diaryForm.city = diaryForm.city || city.value
+  diaryView.value = 'create'
 }
 
 async function removeDiary(diaryOrId) {
@@ -1067,50 +1420,76 @@ async function removeDiary(diaryOrId) {
     flash('只能删除自己的日记')
     return
   }
-  await api.deleteDiary(diary.id)
-  flash('日记已删除')
-  await loadDiaryList()
+  try {
+    await api.deleteDiary(diary.id)
+    flash('日记已删除')
+    await loadDiaryList()
+  } catch (error) {
+    console.error(error)
+    flash(apiErrorMessage(error, '日记删除失败'))
+  }
 }
 
 async function login() {
-  currentUser.value = await api.login({
-    username: authForm.username,
-    password: authForm.password
-  })
-  persistUser(currentUser.value)
-  syncCurrentUserForms()
-  resetDiaryForm()
-  flash(`欢迎回来，${currentUser.value.displayName}`)
+  if (!authForm.username.trim() || !authForm.password.trim()) {
+    flash('请输入用户名和密码')
+    return
+  }
+  try {
+    currentUser.value = await api.login({
+      username: authForm.username.trim(),
+      password: authForm.password
+    })
+    persistUser(currentUser.value)
+    syncCurrentUserForms()
+    resetDiaryForm()
+    flash(`欢迎回来，${currentUser.value.displayName}`)
+  } catch (error) {
+    console.error(error)
+    flash(apiErrorMessage(error, '登录失败'))
+  }
 }
 
 async function register() {
-  currentUser.value = await api.register({
-    username: authForm.username,
-    password: authForm.password,
-    displayName: authForm.displayName,
-    email: authForm.email,
-    interests: interestsFromText(authForm.interestsText),
-    bio: '新注册用户'
-  })
-  persistUser(currentUser.value)
-  users.value = await api.users()
-  syncCurrentUserForms()
-  resetDiaryForm()
-  flash(`注册成功，当前用户：${currentUser.value.displayName}`)
+  if (!authForm.username.trim() || !authForm.password.trim() || !authForm.displayName.trim()) {
+    flash('注册需要填写用户名、密码和昵称')
+    return
+  }
+  try {
+    currentUser.value = await api.register({
+      username: authForm.username.trim(),
+      password: authForm.password,
+      displayName: authForm.displayName.trim(),
+      email: authForm.email.trim(),
+      interests: interestsFromText(authForm.interestsText),
+      bio: '新注册用户'
+    })
+    persistUser(currentUser.value)
+    syncCurrentUserForms()
+    resetDiaryForm()
+    flash(`注册成功，当前用户：${currentUser.value.displayName}`)
+  } catch (error) {
+    console.error(error)
+    flash(apiErrorMessage(error, '注册失败'))
+  }
 }
 
 async function saveProfile() {
   if (!currentUser.value) return
-  currentUser.value = await api.updateUser(currentUser.value.id, {
-    displayName: profileForm.displayName,
-    email: profileForm.email,
-    interests: interestsFromText(profileForm.interestsText),
-    bio: profileForm.bio
-  })
-  persistUser(currentUser.value)
-  syncCurrentUserForms()
-  users.value = await api.users()
-  flash('个人资料已保存')
+  try {
+    currentUser.value = await api.updateUser(currentUser.value.id, {
+      displayName: profileForm.displayName,
+      email: profileForm.email,
+      interests: interestsFromText(profileForm.interestsText),
+      bio: profileForm.bio
+    })
+    persistUser(currentUser.value)
+    syncCurrentUserForms()
+    flash('个人资料已保存')
+  } catch (error) {
+    console.error(error)
+    flash(apiErrorMessage(error, '个人资料保存失败'))
+  }
 }
 
 function logout() {
@@ -1124,7 +1503,7 @@ function logout() {
 onMounted(() => {
   bootstrap().catch((error) => {
     console.error(error)
-    flash('初始化失败，请检查后端是否已启动')
+    flash(apiErrorMessage(error, '初始化失败，请检查后端是否已启动'))
   })
 })
 </script>

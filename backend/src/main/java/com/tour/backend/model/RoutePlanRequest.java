@@ -8,7 +8,9 @@ public record RoutePlanRequest(
         @NotBlank String startId,
         @NotBlank String endId,
         String strategy,
+        String mode,
         String algorithm,
-        List<String> viaIds
+        List<String> viaIds,
+        Boolean returnToStart
 ) {
 }

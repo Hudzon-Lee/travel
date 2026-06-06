@@ -24,7 +24,7 @@ public class RouteService {
     }
 
     public RoutePlanResponse plan(RoutePlanRequest request) {
-        List<String> visitOrder = buildVisitOrder(request.startId(), request.endId(), request.viaIds());
+        List<String> visitOrder = buildVisitOrder(request.startId(), request.endId(), request.viaIds(), Boolean.TRUE.equals(request.returnToStart()));
         List<GraphNode> wholePath = new ArrayList<>();
         List<RouteSegment> segments = new ArrayList<>();
         double totalDistance = 0;
@@ -34,7 +34,7 @@ public class RouteService {
         double shuttleDistance = 0;
 
         for (int i = 0; i < visitOrder.size() - 1; i++) {
-            PathResult pathResult = shortestPath(visitOrder.get(i), visitOrder.get(i + 1), request.strategy(), request.algorithm());
+            PathResult pathResult = shortestPath(visitOrder.get(i), visitOrder.get(i + 1), request.strategy(), request.mode(), request.algorithm());
             if (i == 0) {
                 wholePath.addAll(pathResult.nodes());
             } else {
@@ -49,7 +49,7 @@ public class RouteService {
         }
 
         return new RoutePlanResponse(
-                defaultValue(request.strategy(), "distance"),
+                defaultValue(request.strategy(), "distance") + "/" + defaultValue(request.mode(), "walking"),
                 defaultValue(request.algorithm(), "dijkstra"),
                 totalDistance,
                 totalMinutes,
@@ -69,7 +69,7 @@ public class RouteService {
         List<String> via = List.of(elevatorHall);
         return Map.of(
                 "steps", List.of("大门", "电梯厅", "目标房间"),
-                "route", plan(new RoutePlanRequest(gateId, roomId, "hybrid", "astar", via))
+                "route", plan(new RoutePlanRequest(gateId, roomId, "time", "hybrid", "astar", via, false))
         );
     }
 
@@ -81,9 +81,9 @@ public class RouteService {
         String station = preferredNodeId("沙河高教园站", "沙河站", "地铁沙河站");
 
         return List.of(
-                buildDemoCase("demo-1", "南门到图书馆", "从沙河校区校门进入后前往图书馆的访客导航样例", southGate, library, List.of(), "distance", "astar"),
-                buildDemoCase("demo-2", "教学楼到食堂", "从公共教学楼前往食堂的常见校园通行样例", teachingBuilding, canteen, List.of(), "time", "dijkstra"),
-                buildDemoCase("demo-3", "沙河校区打卡路线", "依次经过公共教学楼、图书馆和食堂，再前往地铁站的演示样例", southGate, station, List.of(teachingBuilding, library, canteen), "hybrid", "astar")
+                buildDemoCase("demo-1", "南门到图书馆", "从沙河校区校门进入后前往图书馆的访客导航样例", southGate, library, List.of(), "distance", "walking", "astar", false),
+                buildDemoCase("demo-2", "教学楼到食堂", "从公共教学楼前往食堂的常见校园通行样例", teachingBuilding, canteen, List.of(), "time", "bike", "dijkstra", false),
+                buildDemoCase("demo-3", "沙河校区打卡闭环", "依次经过公共教学楼、图书馆和食堂，再返回入口的演示样例", southGate, canteen, List.of(teachingBuilding, library), "time", "hybrid", "astar", true)
         );
     }
 
@@ -102,17 +102,20 @@ public class RouteService {
     }
 
     public List<Map<String, Object>> nearbyFacilitiesFromLocation(double lat, double lon, String category, String keyword, int limit) {
+        GraphNode nearestNode = nearestNavigableNode(lat, lon);
+        Map<String, Double> distances = dijkstra(nearestNode.id(), "distance", "walking");
         return dataStore.facilities().stream()
                 .filter(facility -> category == null || category.isBlank() || facility.category().equalsIgnoreCase(category))
                 .filter(facility -> keyword == null || keyword.isBlank() || facility.name().contains(keyword))
-                .sorted(Comparator.comparingDouble(facility -> distanceToNode(lat, lon, facility.nearNodeId())))
+                .sorted(Comparator.comparingDouble(facility -> distances.getOrDefault(facility.nearNodeId(), Double.MAX_VALUE)))
                 .limit(limit)
                 .map(facility -> {
                     GeoPoint facilityPoint = dataStore.geoPointForNode(facility.nearNodeId());
                     return Map.<String, Object>of(
                             "facility", facility,
-                            "distance", haversine(lat, lon, facilityPoint.lat(), facilityPoint.lon()),
-                            "distanceType", "real",
+                            "distance", distances.getOrDefault(facility.nearNodeId(), Double.MAX_VALUE),
+                            "distanceType", "network",
+                            "mappedNodeId", nearestNode.id(),
                             "facilityPoint", facilityPoint
                     );
                 })
@@ -120,10 +123,7 @@ public class RouteService {
     }
 
     public Map<String, Object> currentLocationContext(double lat, double lon, String category, String keyword, int limit) {
-        GraphNode nearestNode = dataStore.graphNodes().values().stream()
-                .filter(node -> !"junction".equalsIgnoreCase(node.type()))
-                .min(Comparator.comparingDouble(node -> distanceToNode(lat, lon, node.id())))
-                .orElseGet(() -> dataStore.graphNodes().values().stream().findFirst().orElseThrow());
+        GraphNode nearestNode = nearestNavigableNode(lat, lon);
 
         GeoPoint mappedPoint = dataStore.geoPointForNode(nearestNode.id());
         return Map.of(
@@ -137,9 +137,9 @@ public class RouteService {
         );
     }
 
-    private List<String> buildVisitOrder(String startId, String endId, List<String> viaIds) {
+    private List<String> buildVisitOrder(String startId, String endId, List<String> viaIds, boolean returnToStart) {
         if (viaIds == null || viaIds.isEmpty()) {
-            return List.of(startId, endId);
+            return returnToStart ? List.of(startId, endId, startId) : List.of(startId, endId);
         }
 
         List<String> remaining = new ArrayList<>(viaIds);
@@ -156,6 +156,9 @@ public class RouteService {
             current = next;
         }
         order.add(endId);
+        if (returnToStart) {
+            order.add(startId);
+        }
         return optimizeVisitOrder(order);
     }
 
@@ -189,8 +192,9 @@ public class RouteService {
         return total;
     }
 
-    private PathResult shortestPath(String startId, String endId, String strategy, String algorithm) {
+    private PathResult shortestPath(String startId, String endId, String strategy, String mode, String algorithm) {
         String resolvedStrategy = defaultValue(strategy, "distance");
+        String resolvedMode = defaultValue(mode, "walking");
         String resolvedAlgorithm = defaultValue(algorithm, "dijkstra");
         Map<String, Double> cost = new HashMap<>();
         Map<String, String> parent = new HashMap<>();
@@ -200,13 +204,16 @@ public class RouteService {
 
         while (!queue.isEmpty()) {
             NodeScore current = queue.poll();
-            if (current.score() > cost.getOrDefault(current.nodeId(), Double.MAX_VALUE)) {
+            if (!"astar".equalsIgnoreCase(resolvedAlgorithm) && current.score() > cost.getOrDefault(current.nodeId(), Double.MAX_VALUE)) {
                 continue;
             }
             if (current.nodeId().equals(endId)) {
                 break;
             }
             for (Edge edge : dataStore.adjacency().getOrDefault(current.nodeId(), List.of())) {
+                if (!edgeAllowed(edge, resolvedMode)) {
+                    continue;
+                }
                 double edgeCost = edgeWeight(edge, resolvedStrategy);
                 double newCost = cost.get(current.nodeId()) + edgeCost;
                 if (newCost < cost.getOrDefault(edge.to(), Double.MAX_VALUE)) {
@@ -257,6 +264,10 @@ public class RouteService {
     }
 
     private Map<String, Double> dijkstra(String startId, String strategy) {
+        return dijkstra(startId, strategy, "walking");
+    }
+
+    private Map<String, Double> dijkstra(String startId, String strategy, String mode) {
         Map<String, Double> cost = new HashMap<>();
         PriorityQueue<NodeScore> queue = new PriorityQueue<>(Comparator.comparingDouble(NodeScore::score));
         cost.put(startId, 0.0);
@@ -267,6 +278,9 @@ public class RouteService {
                 continue;
             }
             for (Edge edge : dataStore.adjacency().getOrDefault(current.nodeId(), List.of())) {
+                if (!edgeAllowed(edge, mode)) {
+                    continue;
+                }
                 double newCost = cost.get(current.nodeId()) + edgeWeight(edge, strategy);
                 if (newCost < cost.getOrDefault(edge.to(), Double.MAX_VALUE)) {
                     cost.put(edge.to(), newCost);
@@ -285,6 +299,17 @@ public class RouteService {
         return graphCost;
     }
 
+    private boolean edgeAllowed(Edge edge, String mode) {
+        String resolvedMode = defaultValue(mode, "walking").toLowerCase(Locale.ROOT);
+        String roadType = edge.roadType() == null ? "walking" : edge.roadType().toLowerCase(Locale.ROOT);
+        return switch (resolvedMode) {
+            case "bike" -> Set.of("bike", "walking", "sightseeing").contains(roadType);
+            case "shuttle" -> Set.of("shuttle", "walking").contains(roadType);
+            case "hybrid" -> true;
+            default -> Set.of("walking", "sightseeing", "steps").contains(roadType);
+        };
+    }
+
     private Edge findEdge(String from, String to) {
         return dataStore.adjacency().getOrDefault(from, List.of()).stream()
                 .filter(edge -> edge.to().equals(to))
@@ -300,6 +325,12 @@ public class RouteService {
             return edge.distance() * 0.6 + edge.distance() / Math.max(edge.idealSpeed(), 0.1) * edge.congestion() * 0.4;
         }
         return edge.distance();
+    }
+
+    private GraphNode nearestNavigableNode(double lat, double lon) {
+        return dataStore.graphNodes().values().stream()
+                .min(Comparator.comparingDouble(node -> distanceToNode(lat, lon, node.id())))
+                .orElseGet(() -> dataStore.graphNodes().values().stream().findFirst().orElseThrow());
     }
 
     private double heuristic(String fromId, String toId) {
@@ -353,8 +384,8 @@ public class RouteService {
                 .toList();
     }
 
-    private RouteDemoCase buildDemoCase(String id, String title, String description, String startId, String endId, List<String> viaIds, String strategy, String algorithm) {
-        RoutePlanResponse preview = plan(new RoutePlanRequest(startId, endId, strategy, algorithm, viaIds));
+    private RouteDemoCase buildDemoCase(String id, String title, String description, String startId, String endId, List<String> viaIds, String strategy, String mode, String algorithm, boolean returnToStart) {
+        RoutePlanResponse preview = plan(new RoutePlanRequest(startId, endId, strategy, mode, algorithm, viaIds, returnToStart));
         return new RouteDemoCase(id, title, description, startId, endId, viaIds, strategy, algorithm, preview);
     }
 

@@ -32,7 +32,7 @@ public class HomeService {
         return new SystemOverview(
                 metrics,
                 spotService.recommendTop10("摄影", "popularity").stream().limit(6).toList(),
-                foodService.recommendTop5(null, "rating", null),
+                foodService.recommendTop10(null, "rating", null),
                 diaryService.recommend("建筑", 6),
                 userService.list().stream().limit(6).toList()
         );
