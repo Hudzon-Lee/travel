@@ -72,6 +72,7 @@ public class DataStore {
         refreshFoodStoresWithCampusData();
         ensureCampusNpcContent();
         cleanupDemoDiaries();
+        refreshTemplateDiaries();
         rebuildSpotTrie();
         rebuildDiaryIndex();
         rebuildDiaryTitleIndex();
@@ -717,6 +718,50 @@ public class DataStore {
                 4.6,
                 List.of("路线规划", "初次到访", "校园体验")
         ));
+        ensureDiaryExists(new Diary(
+                "D_CITY_1",
+                "故宫博物院一日游：从午门到神武门的慢慢看",
+                "故宫博物院",
+                "Dylan",
+                "这次故宫一日游我没有追求把所有展馆都看完，而是把路线控制在午门、太和殿、中轴线和神武门一带。上午人流相对集中，建议先看主要建筑，再把下午留给东西六宫和文创店。文字记录之外，我还整理了几张建筑细节照片和一段走过红墙夹道的小视频，回看时很容易想起当天的光线和脚步声。",
+                List.of("/media/diary-palace-cover.jpg", "/media/diary-palace-wall.jpg", "/media/diary-palace-walk.mp4"),
+                168,
+                4.9,
+                List.of("历史人文", "建筑", "摄影")
+        ));
+        ensureDiaryExists(new Diary(
+                "D_CITY_2",
+                "颐和园傍晚散步，昆明湖边的风比照片更温柔",
+                "颐和园",
+                "Cindy",
+                "颐和园很适合傍晚去，尤其是从东宫门进入后慢慢走到昆明湖边。当天我没有安排太紧的路线，只记录了长廊、湖面和远处建筑的变化。日记里放了湖边照片，也保留了一段短视频，用来记录风吹过水面的声音。适合亲子、散步和想放松的人。",
+                List.of("/media/diary-summer-palace-cover.jpg", "/media/diary-summer-palace-lake.mp4"),
+                143,
+                4.7,
+                List.of("自然风光", "亲子", "放松")
+        ));
+        ensureDiaryExists(new Diary(
+                "D_CITY_3",
+                "清华校园参观：建筑、草坪和校园生活感",
+                "清华大学",
+                "Henry",
+                "清华校园比我想象中更适合慢慢走，教学楼、草坪、校门和路边自行车都很有学校生活感。我把路线重点放在校园建筑和拍照点上，日记里既有文字路线，也有几张建筑照片。对于把学校也当作旅游目的地的人来说，这种校园日记比单纯地图更有参考价值。",
+                List.of("/media/diary-tsinghua-cover.jpg", "/media/diary-tsinghua-building.jpg"),
+                132,
+                4.6,
+                List.of("校园", "建筑", "拍照")
+        ));
+        ensureDiaryExists(new Diary(
+                "D_CITY_4",
+                "上海外滩夜景记录：适合第一次来上海的人",
+                "上海外滩",
+                "Ella",
+                "外滩夜景非常适合用图文和视频一起记录。文字部分我写了从南京东路走到江边的路线，图片记录了亮灯后的建筑，视频则记录了人群和江风。第一次来上海的话，不建议只打卡拍照，可以留一点时间坐在江边看看对岸灯光变化。",
+                List.of("/media/diary-bund-cover.jpg", "/media/diary-bund-night.jpg", "/media/diary-bund-video.mp4"),
+                151,
+                4.8,
+                List.of("夜景", "城市漫步", "摄影")
+        ));
     }
 
     private void ensureUserExists(String username,
@@ -760,13 +805,185 @@ public class DataStore {
     }
 
     private boolean isDemoDiary(Diary diary) {
-        if (diary.id().startsWith("D_BUPT_")) {
-            return true;
-        }
         if (diary.content().contains("适合课程设计演示")) {
             return true;
         }
-        return diary.media().stream().anyMatch(item -> item.startsWith("/media/demo-") || item.startsWith("/media/bupt-"));
+        return diary.media().stream().anyMatch(item -> item.startsWith("/media/demo-"));
+    }
+
+    private void refreshTemplateDiaries() {
+        for (Diary diary : new ArrayList<>(diaries)) {
+            if (!isTemplateDiary(diary)) {
+                continue;
+            }
+            updateDiary(new Diary(
+                    diary.id(),
+                    rewriteDiaryTitle(diary),
+                    diary.destination(),
+                    diary.author(),
+                    buildRealisticDiaryContent(diary),
+                    diary.media(),
+                    diary.popularity(),
+                    diary.rating(),
+                    rewriteDiaryInterests(diary),
+                    diary.ratingCount(),
+                    diary.originalBytes(),
+                    diary.compressedBytes()
+            ));
+        }
+    }
+
+    private boolean isTemplateDiary(Diary diary) {
+        return diary.id().startsWith("D_NATION_")
+                || diary.title().contains("旅行记录")
+                || diary.content().contains("配套日记沿用项目原有日记模板")
+                || diary.content().contains("只补充地点说明和展示图片");
+    }
+
+    private String rewriteDiaryTitle(Diary diary) {
+        String destination = diary.destination();
+        if (destination.contains("大学") || destination.contains("学院")) {
+            return destination + "校园漫步：教学楼、草坪和学生生活";
+        }
+        if (destination.contains("博物馆") || destination.contains("纪念馆") || destination.contains("美术馆")) {
+            return destination + "参观日记：展厅、文创和慢慢看的下午";
+        }
+        if (destination.contains("山") || destination.contains("湖") || destination.contains("森林") || destination.contains("公园")) {
+            return destination + "半日游：把脚步放慢的一条路线";
+        }
+        return destination + "旅行日记：路线、拍照和休息点记录";
+    }
+
+    private List<String> rewriteDiaryInterests(Diary diary) {
+        String destination = diary.destination();
+        if (destination.contains("大学") || destination.contains("学院")) {
+            return List.of("校园参观", "建筑", "拍照");
+        }
+        if (destination.contains("博物馆") || destination.contains("纪念馆") || destination.contains("美术馆")) {
+            return List.of("展览", "文化", "亲子");
+        }
+        if (destination.contains("山") || destination.contains("湖") || destination.contains("森林") || destination.contains("公园")) {
+            return List.of("自然风光", "徒步", "摄影");
+        }
+        return diary.interests().isEmpty() ? List.of("路线规划", "美食", "打卡") : diary.interests();
+    }
+
+    private String buildRealisticDiaryContent(Diary diary) {
+        String destination = diary.destination();
+        String specific = specificDiaryContent(destination);
+        if (!specific.isBlank()) {
+            return specific;
+        }
+        if (destination.contains("大学") || destination.contains("学院")) {
+            return """
+                    这次去 %s，我把路线定成“正门-校名石或主楼-图书馆-中心草坪/湖边-食堂生活区”。先在校门口拍一张能看清学校名字的照片，再沿主路往校园核心区走，这样不容易迷路，也能把学校最有识别度的空间串起来。
+
+                    走到图书馆附近时最适合停下来观察：门口台阶、公告栏、自行车停放区和学生进出的动线，都很能体现这所学校的日常。再往中心草坪或湖边走，画面会从建筑变成开阔空间，适合拍人像和校园风景。中途如果看到食堂或咖啡点，可以进去休息十几分钟，顺手记录价格和排队情况。
+
+                    如果第一次来，建议不要只在校门口打卡。至少走到主楼或图书馆，再折到生活区看一眼，才能知道这所学校不只是一个名字。校园游最有意思的地方，是能把建筑、学生生活和城市气质放在同一条路线上看。
+                    """.formatted(destination);
+        }
+        if (destination.contains("博物馆") || destination.contains("纪念馆") || destination.contains("美术馆")) {
+            return """
+                    %s 比我预想中更适合慢慢看。进馆后我没有急着把所有展厅刷完，而是先看入口导览，再挑最感兴趣的几个展区细看。这样走下来不会太累，也能记住展品之间的故事。
+
+                    展厅里光线比较稳定，适合记录细节，但热门展柜前会排队，建议先避开人最多的区域。中途我在休息区整理了一下照片和文字，把印象最深的展品、展厅动线和文创店位置都写进了日记。
+
+                    如果是第一次来，建议预留两个半小时以上。别只拍入口和大展品，很多角落里的说明牌、窗边光线和展厅出口的小空间，反而更容易留下旅行记忆。
+                    """.formatted(destination);
+        }
+        if (destination.contains("山") || destination.contains("湖") || destination.contains("森林") || destination.contains("公园")) {
+            return """
+                    去 %s 的这天，我特意把行程排得很松，只保留一条主路线和几个可以停下来的点。刚开始走的时候风景变化不算强烈，但越往里走，水面、树影和路边的声音会慢慢把节奏降下来。
+
+                    我比较推荐上午或傍晚来，光线柔和，拍照也不容易过曝。路上最好带一瓶水，遇到视野开阔的地方可以多停几分钟，不一定非要把所有小景点都走完。旅行日记里我放了几张沿途照片，也记下了适合休息的位置。
+
+                    这类地方最适合不赶时间的人。与其追求“我来过”，不如把一段路走舒服：哪里有树荫，哪里适合拍照，哪里人少安静，这些细节比路线本身更有用。
+                    """.formatted(destination);
+        }
+        return """
+                这次去 %s，我把重点放在路线、拍照点和中途休息体验上。出发前先查了地图，确定入口和核心游览区，到了现场再根据人流调整顺序，这样比完全照攻略走轻松很多。
+
+                前半程主要看代表性景点，后半程留给拍照和找吃的。中途我记录了几个比较实用的小细节：哪里更适合拍全景，哪里人少，哪里可以坐下来休息，附近有没有方便吃饭的地方。这些内容写进日记后，比单纯收藏地点更方便下次回看。
+
+                如果你也准备来这里，建议不要把时间压得太满。留一点空白给临时发现的小店、路边风景和同行人的节奏，旅行体验会自然很多。
+                """.formatted(destination);
+    }
+
+    private String specificDiaryContent(String destination) {
+        if (destination.contains("天津大学")) {
+            return """
+                    这次去天津大学，我把路线安排成“校门-北洋广场-敬业湖-教学楼群-食堂周边”这一圈。天津大学给我的第一印象不是单纯的“高校打卡”，而是老牌工科大学那种很稳的校园气质：道路宽、楼体厚重，湖边和树荫又把节奏压得很慢。
+
+                    如果去的是卫津路校区，可以把北洋广场、冯骥才文学艺术研究院附近和青年湖一带放在一起走；如果去北洋园校区，则更适合看新校区的大尺度空间、湖面和现代教学楼。春天海棠开的时候很值得专门留时间，花和红砖建筑放在一起拍照效果很好。
+
+                    我建议不要只在校门拍照就走。沿湖走一段，再去教学楼之间看看学生上课下课的动线，最后到食堂或咖啡点休息，会比“到此一游”更像真正逛过天津大学。日记里的照片我主要留给湖边、主楼外立面和树荫下的路。
+                    """;
+        }
+        if (destination.contains("北京大学")) {
+            return """
+                    北京大学最适合慢慢走的路线，是从西门进入后先看校门和办公楼一带，再往未名湖、博雅塔方向走。未名湖边的视野很好，湖面、塔影和岸边树木几乎构成了北大最经典的画面。
+
+                    我这次没有急着绕完整个校园，而是把时间留给湖边和静园附近。静园草坪周围很有校园生活气息，路过的学生、骑行的人和游客混在一起，但并不显得杂乱。拍照的话，博雅塔不一定要正面拍，湖边斜角度反而更自然。
+
+                    如果第一次来北大，建议提前确认开放和预约要求。进校后尽量少打扰教学秩序，把路线控制在未名湖、博雅塔、静园和主要道路附近，就能体验到很完整的校园氛围。
+                    """;
+        }
+        if (destination.contains("清华大学")) {
+            return """
+                    清华大学这次我重点走了二校门、清华学堂、大礼堂和近春园一带。它和很多城市景点不一样，最打动人的不是单个建筑，而是建筑、树木、草坪和骑车学生共同形成的校园秩序。
+
+                    二校门附近适合拍第一张封面图，但人会比较多。我更喜欢从大礼堂往草坪方向慢慢走，红砖建筑和开阔空间放在一起，特别有老校园的气质。近春园一带则更安静，适合放慢脚步。
+
+                    如果把清华当作旅游目的地，建议至少留两小时。不要只追热门机位，可以把路线拆成建筑线和自然线：前半段看二校门、大礼堂、清华学堂，后半段去近春园和校内水系附近散步。
+                    """;
+        }
+        if (destination.contains("故宫")) {
+            return """
+                    这次故宫我没有贪多，而是按午门、太和门、三大殿、东西六宫、神武门的顺序慢慢走。午门进来的一刻空间突然打开，红墙、黄瓦和中轴线会一下子把人拉进历史感里。
+
+                    三大殿适合看建筑尺度，但人也最多。我更喜欢从中轴线稍微往两侧走，去看墙边光影和宫门细节。东西六宫的节奏比三大殿慢一些，适合边看说明牌边拍局部照片，比如门钉、屋檐、琉璃构件和院落之间的窄巷。
+
+                    如果只安排半天，建议别把所有展馆都塞进去。上午走中轴线，下午挑一侧宫区细看，最后从神武门出去看角楼。故宫最值得记录的不是“我走完了多少”，而是某一段红墙下停留时的光线和安静。
+                    """;
+        }
+        if (destination.contains("颐和园")) {
+            return """
+                    颐和园这次我从东宫门进入，先看仁寿殿，再沿长廊往昆明湖边走。长廊很适合慢慢看，梁枋上的彩画和湖面风景交替出现，不会像纯爬山路线那样累。
+
+                    我最喜欢的是昆明湖边的那段路，尤其傍晚光线落到水面上的时候，远处佛香阁和十七孔桥的轮廓会变得很柔和。游客多的时候不用急着挤桥，可以在湖边找一个角度拍全景。
+
+                    如果第一次来，推荐路线是东宫门-长廊-昆明湖-十七孔桥，体力够再上佛香阁。颐和园适合留出空白时间，边走边停，比按清单打卡更舒服。
+                    """;
+        }
+        if (destination.contains("外滩")) {
+            return """
+                    上海外滩最好的时间还是傍晚到夜里。我这次从南京东路慢慢走到江边，先看天色变暗，再等陆家嘴灯光一点点亮起来。这个过程比单纯拍一张夜景照更有记忆点。
+
+                    外滩一侧的万国建筑群适合白天看细节，夜里则适合拍整体轮廓；对岸东方明珠、上海中心和环球金融中心组成的天际线，是第一次来上海很难错过的画面。人多的时候不要一直挤在栏杆边，可以往两端走一点，视角反而更干净。
+
+                    我建议把外滩和南京东路步行街放在同一条路线里。前半段解决吃饭和逛街，后半段留给江边夜景。视频比照片更能记录现场的风、人声和灯光变化。
+                    """;
+        }
+        if (destination.contains("张家界")) {
+            return """
+                    张家界国家森林公园不能用普通城市景点的节奏来逛。我这次把重点放在袁家界、金鞭溪和山上观景台，提前接受“走路多、排队多、天气影响大”这件事，心态会轻松很多。
+
+                    山上最震撼的是石柱群突然从云雾里露出来的瞬间，照片很难完全拍出高度感。金鞭溪则是另一种体验，水声、树荫和峡谷让人从观景台的人群里慢慢退出来。鞋一定要舒服，雨后路面会滑。
+
+                    如果时间有限，不建议硬塞所有区域。可以一天走袁家界和天子山，另一天走金鞭溪。张家界真正值得写进日记的，是天气变化带来的不确定感：同一个观景台，云开和云合完全像两个地方。
+                    """;
+        }
+        if (destination.contains("西湖")) {
+            return """
+                    西湖这次我没有坐车绕一圈，而是选择从断桥走到白堤，再慢慢往孤山方向去。湖边的节奏很适合散步，走一段停一段，比赶景点舒服得多。
+
+                    断桥人很多，但往白堤深处走会慢慢安静下来。湖面、柳树、远山和游船都很适合拍照，尤其阴天也不难看。孤山附近可以顺路看建筑和小路，累了就找湖边长椅坐一会儿。
+
+                    西湖适合把“路线”写得松一点：断桥-白堤-孤山是一条很稳的初次游览线，如果还有时间再接苏堤或湖滨。它的美不在某一个点，而在你愿意慢下来走完一段路。
+                    """;
+        }
+        return "";
     }
 
     private List<FoodStore> buildCampusFoodStores() {

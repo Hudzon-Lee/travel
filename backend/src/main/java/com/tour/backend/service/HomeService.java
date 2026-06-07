@@ -33,7 +33,7 @@ public class HomeService {
                 metrics,
                 spotService.recommendTop10("摄影", "popularity").stream().limit(6).toList(),
                 foodService.recommendTop10(null, "rating", null),
-                diaryService.recommend("建筑", 6),
+                diaryService.recommend("建筑", "interest", 6),
                 userService.list().stream().limit(6).toList()
         );
     }

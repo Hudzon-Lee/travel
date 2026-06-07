@@ -45,10 +45,14 @@
       <div class="modal-panel__content diary-reader__content">
         <article v-for="(section, index) in contentSections" :key="`section-${index}`" class="diary-reader__section">
           <p>{{ section.text }}</p>
-          <img v-if="section.image && !brokenImages.has(section.image)" :src="section.image" :alt="diary.title" @error="brokenImages.add(section.image)" />
+          <video v-if="isVideo(section.image)" :src="section.image" controls></video>
+          <img v-else-if="section.image && !brokenImages.has(section.image)" :src="section.image" :alt="diary.title" @error="brokenImages.add(section.image)" />
         </article>
         <div v-if="extraImages.length" class="diary-gallery">
-          <img v-for="image in extraImages" :key="image" :src="image" :alt="diary.title" @error="brokenImages.add(image)" />
+          <template v-for="image in extraImages" :key="image">
+            <video v-if="isVideo(image)" :src="image" controls></video>
+            <img v-else :src="image" :alt="diary.title" @error="brokenImages.add(image)" />
+          </template>
         </div>
       </div>
     </div>
@@ -118,6 +122,10 @@ function textCoverUrl(diary) {
     </svg>
   `
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`
+}
+
+function isVideo(url = '') {
+  return /\.(mp4|webm|ogg)(\?|#|$)/i.test(url)
 }
 
 function escapeSvgText(text) {

@@ -532,16 +532,54 @@
         <div v-if="diaryView === 'feed'" class="section-stack">
           <div class="panel">
             <div class="panel-header">
-              <h3>地区筛选与搜索</h3>
+              <div>
+                <p>Diary Search & Ranking</p>
+                <h3>日记推荐、查找与全文检索</h3>
+              </div>
+              <span>{{ diarySearchModeLabel }} · {{ publicDiaryFeed.length }} 篇</span>
             </div>
-            <div class="search-bar">
-              <select v-model="selectedDiaryRegion">
-                <option value="">全部地区</option>
-                <option v-for="region in diaryRegions" :key="region" :value="region">{{ region }}</option>
-              </select>
-              <input v-model="diaryQuery" class="text-input" placeholder="搜索标题、正文、作者或目的地" @keyup.enter="searchDiaryList" />
-              <button class="primary-btn" @click="searchDiaryList">搜索</button>
-              <button class="ghost-btn" @click="resetDiaryFeed">重置</button>
+            <div class="diary-search-grid">
+              <label>
+                <span>广场地区</span>
+                <select v-model="selectedDiaryRegion">
+                  <option value="">全部地区</option>
+                  <option v-for="region in diaryRegions" :key="region" :value="region">{{ region }}</option>
+                </select>
+              </label>
+              <label>
+                <span>个人兴趣推荐</span>
+                <input v-model="diaryInterest" class="text-input" placeholder="摄影 / 美食 / 校园 / 夜景" @keyup.enter="loadDiaryRecommendations" />
+              </label>
+              <label>
+                <span>推荐排序</span>
+                <select v-model="diaryOrderBy" @change="refreshDiaryByMode">
+                  <option value="popularity">热度优先</option>
+                  <option value="rating">评价优先</option>
+                  <option value="interest">个人兴趣优先</option>
+                </select>
+              </label>
+              <button class="primary-btn" @click="loadDiaryRecommendations">推荐日记 Top10</button>
+
+              <label>
+                <span>目的地相关日记</span>
+                <input v-model="diaryDestinationQuery" class="text-input" placeholder="如 北京邮电大学 / 故宫 / 外滩" @keyup.enter="searchDiariesByDestination" />
+              </label>
+              <button class="ghost-btn" @click="searchDiariesByDestination">按目的地查找</button>
+
+              <label>
+                <span>日记名称精确查询</span>
+                <input v-model="diaryExactTitle" class="text-input" placeholder="输入完整日记标题" @keyup.enter="searchDiaryExactTitle" />
+              </label>
+              <button class="ghost-btn" @click="searchDiaryExactTitle">精确查询</button>
+
+              <label class="full-span">
+                <span>全文检索</span>
+                <input v-model="diaryQuery" class="text-input" placeholder="搜索正文、标题、作者、目的地内容" @keyup.enter="searchDiaryList" />
+              </label>
+              <div class="action-row full-span">
+                <button class="ghost-btn" @click="searchDiaryList">全文检索</button>
+                <button class="ghost-btn" @click="resetDiaryFeed">重置广场</button>
+              </div>
             </div>
           </div>
 
@@ -641,6 +679,15 @@
               <label class="full-span">
                 <span>兴趣标签</span>
                 <input v-model="diaryForm.interestsText" class="text-input" placeholder="摄影, 建筑, 美食" />
+              </label>
+              <label class="full-span">
+                <span>图片 / 视频链接</span>
+                <textarea
+                  v-model="diaryForm.mediaText"
+                  rows="3"
+                  class="text-area compact"
+                  placeholder="每行一个图片或视频链接，支持 .jpg/.png/.mp4，也可用英文逗号分隔"
+                ></textarea>
               </label>
               <div v-if="generatedAiDraft" class="ai-editor full-span">
                 <div class="ai-editor__header">
@@ -757,35 +804,62 @@
             <div class="panel-header">
               <div>
                 <p>Account</p>
-                <h3>登录 / 注册</h3>
+                <h3>登录账号</h3>
               </div>
-              <p>登录后可发布日记、管理个人内容和维护资料。</p>
+              <p>已有账号直接登录，登录后可发布日记、管理个人内容和维护资料。</p>
             </div>
             <div class="form-grid">
               <label>
                 <span>用户名</span>
-                <input v-model="authForm.username" class="text-input" placeholder="用户名" />
+                <input v-model="loginForm.username" class="text-input" placeholder="用户名" @keyup.enter="login" />
               </label>
               <label>
                 <span>密码</span>
-                <input v-model="authForm.password" type="password" class="text-input" placeholder="密码" />
-              </label>
-              <label>
-                <span>昵称</span>
-                <input v-model="authForm.displayName" class="text-input" placeholder="注册时填写昵称" />
-              </label>
-              <label>
-                <span>邮箱</span>
-                <input v-model="authForm.email" class="text-input" placeholder="邮箱" />
-              </label>
-              <label class="full-span">
-                <span>兴趣标签</span>
-                <input v-model="authForm.interestsText" class="text-input" placeholder="摄影, 美食, 建筑" />
+                <input v-model="loginForm.password" type="password" class="text-input" placeholder="密码" @keyup.enter="login" />
               </label>
             </div>
             <div class="action-row">
-              <button class="primary-btn" @click="login">登录</button>
-              <button class="ghost-btn" @click="register">注册</button>
+              <button class="primary-btn" :disabled="authLoading" @click="login">{{ authLoading ? '登录中' : '登录' }}</button>
+            </div>
+          </div>
+
+          <div class="panel auth-panel">
+            <div class="panel-header">
+              <div>
+                <p>New User</p>
+                <h3>注册新用户</h3>
+              </div>
+              <p>注册时请填写昵称和兴趣，系统会用于日记发布和个性化推荐。</p>
+            </div>
+            <div class="form-grid">
+              <label>
+                <span>用户名</span>
+                <input v-model="registerForm.username" class="text-input" placeholder="不少于 3 个字符" />
+              </label>
+              <label>
+                <span>密码</span>
+                <input v-model="registerForm.password" type="password" class="text-input" placeholder="不少于 6 位" />
+              </label>
+              <label>
+                <span>确认密码</span>
+                <input v-model="registerForm.confirmPassword" type="password" class="text-input" placeholder="再次输入密码" @keyup.enter="register" />
+              </label>
+              <label>
+                <span>昵称</span>
+                <input v-model="registerForm.displayName" class="text-input" placeholder="用于日记作者展示" />
+              </label>
+              <label>
+                <span>邮箱</span>
+                <input v-model="registerForm.email" class="text-input" placeholder="如 tour@example.com" />
+              </label>
+              <label class="full-span">
+                <span>兴趣标签</span>
+                <input v-model="registerForm.interestsText" class="text-input" placeholder="摄影, 美食, 建筑" />
+              </label>
+            </div>
+            <div class="action-row">
+              <button class="primary-btn" :disabled="authLoading" @click="register">{{ authLoading ? '提交中' : '注册并登录' }}</button>
+              <button class="ghost-btn" @click="resetAuthForms">清空</button>
             </div>
           </div>
 
@@ -959,10 +1033,16 @@ const indoorRouteForm = reactive({
 })
 
 const diaryQuery = ref('')
+const diaryExactTitle = ref('')
+const diaryDestinationQuery = ref('')
+const diaryInterest = ref('')
+const diaryOrderBy = ref('popularity')
+const diarySearchMode = ref('recommend')
 const diaryView = ref('feed')
 const selectedDiaryRegion = ref('')
 const diaryList = ref([])
 const currentUser = ref(loadStoredUser())
+const previousDisplayNames = ref(loadStoredDisplayNames())
 const selectedDiary = ref(null)
 const selectedDiaryCompression = ref(null)
 const generatedAiDraft = ref(null)
@@ -975,6 +1055,7 @@ const diaryForm = reactive({
   destination: '',
   content: '',
   interestsText: '',
+  mediaText: '',
   media: []
 })
 
@@ -986,9 +1067,15 @@ const aiDiaryForm = reactive({
   imageCount: 3
 })
 
-const authForm = reactive({
+const authLoading = ref(false)
+const loginForm = reactive({
+  username: '',
+  password: ''
+})
+const registerForm = reactive({
   username: '',
   password: '',
+  confirmPassword: '',
   displayName: '',
   email: '',
   interestsText: ''
@@ -1039,22 +1126,22 @@ const mapPlaces = computed(() => {
 const diaryRegions = computed(() =>
   [...new Set(diaryList.value.map((item) => item.destination).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'zh-CN'))
 )
+const diarySearchModeLabel = computed(() => {
+  if (diarySearchMode.value === 'destination') return '目的地查找'
+  if (diarySearchMode.value === 'exact') return '标题精确查询'
+  if (diarySearchMode.value === 'fulltext') return '全文检索'
+  return '推荐排序'
+})
 const publicDiaryFeed = computed(() =>
   diaryList.value.filter((diary) => {
     const regionMatch = !selectedDiaryRegion.value || diary.destination === selectedDiaryRegion.value
-    const query = diaryQuery.value.trim().toLowerCase()
-    const queryMatch =
-      !query ||
-      diary.title.toLowerCase().includes(query) ||
-      diary.content.toLowerCase().includes(query) ||
-      diary.author.toLowerCase().includes(query) ||
-      diary.destination.toLowerCase().includes(query)
-    return regionMatch && queryMatch
+    return regionMatch
   })
 )
 const myDiaries = computed(() => {
   if (!currentUser.value) return []
-  return diaryList.value.filter((diary) => diary.author === currentUser.value.displayName)
+  const names = new Set([currentUser.value.displayName, ...previousDisplayNames.value].filter(Boolean))
+  return diaryList.value.filter((diary) => names.has(diary.author))
 })
 const internalQuality = computed(() => internalSite.value?.quality || internalMap.value?.quality || {})
 const internalNamedNodes = computed(() => {
@@ -1101,6 +1188,19 @@ function loadStoredUser() {
   } catch {
     return null
   }
+}
+
+function loadStoredDisplayNames() {
+  try {
+    const raw = window.localStorage.getItem('tour-display-name-history')
+    return raw ? JSON.parse(raw) : []
+  } catch {
+    return []
+  }
+}
+
+function persistDisplayNames(names) {
+  window.localStorage.setItem('tour-display-name-history', JSON.stringify([...new Set(names.filter(Boolean))]))
 }
 
 function persistUser(user) {
@@ -1457,7 +1557,7 @@ function syncCurrentUserForms() {
 async function bootstrap() {
   amapConfig.value = await api.amapConfig()
   syncCurrentUserForms()
-  await Promise.all([loadScenicPlaces(), loadDiaryList(), loadIndoorBuildings()])
+  await Promise.all([loadScenicPlaces(), loadDiaryRecommendations(), loadIndoorBuildings()])
 }
 
 async function loadScenicPlaces() {
@@ -1545,17 +1645,26 @@ async function searchDiaryLinkedPlaces(diary) {
   keyword.value = targetKeyword
   loading.value = true
   route.value = null
+  travelView.value = 'detail'
   try {
-    scenicPlaces.value = await api.amapScenic(targetKeyword, targetCity, 15)
+    const places = await Promise.allSettled([
+      api.amapScenic(targetKeyword, targetCity, 15),
+      api.amapPlaces(targetKeyword, targetCity, '', 15)
+    ])
+    scenicPlaces.value = dedupePlaces(places.flatMap((result) => (result.status === 'fulfilled' ? result.value : [])))
+    rankedTravelList.value = scenicPlaces.value.slice(0, 10)
     const best = selectBestPlaceForDiary(diary, scenicPlaces.value)
     selectedPlace.value = best || scenicPlaces.value[0] || null
-    originId.value = selectedPlace.value?.id || ''
-    destinationId.value = scenicPlaces.value.find((item) => item.id !== originId.value)?.id || ''
+    selectedRecommendation.value = selectedPlace.value
+    destinationId.value = selectedPlace.value?.id || ''
+    originId.value = scenicPlaces.value.find((item) => item.id !== destinationId.value)?.id || ''
     foods.value = []
+    rankedFoods.value = []
     if (selectedPlace.value) {
       await loadFoods()
-      flash(`已关联到具体地点：${selectedPlace.value.name}`)
+      flash(`已跳转到宏观导航：${selectedPlace.value.name}`)
     } else {
+      travelView.value = 'list'
       flash(`没有找到与“${targetKeyword}”匹配的高德地点`)
     }
   } catch (error) {
@@ -1840,8 +1949,64 @@ async function rateFood(food, score) {
 }
 
 async function loadDiaryList() {
-  const result = await api.listDiaries()
+  const result = await api.listDiaries('', diaryOrderBy.value)
   diaryList.value = result.items
+}
+
+async function loadDiaryRecommendations() {
+  try {
+    diarySearchMode.value = 'recommend'
+    diaryList.value = await api.recommendDiaries(diaryInterest.value, diaryOrderBy.value, 10)
+    flash('已按热度、评价和个人兴趣生成日记推荐')
+  } catch (error) {
+    console.error(error)
+    flash(apiErrorMessage(error, '日记推荐失败'))
+  }
+}
+
+async function refreshDiaryByMode() {
+  if (diarySearchMode.value === 'destination') {
+    await searchDiariesByDestination()
+  } else if (diarySearchMode.value === 'fulltext') {
+    await searchDiaryList()
+  } else if (diarySearchMode.value === 'exact') {
+    await searchDiaryExactTitle()
+  } else {
+    await loadDiaryRecommendations()
+  }
+}
+
+async function searchDiariesByDestination() {
+  try {
+    diarySearchMode.value = 'destination'
+    const result = await api.listDiaries(diaryDestinationQuery.value, diaryOrderBy.value)
+    diaryList.value = result.items
+    flash(`已查找 ${result.total} 篇目的地相关日记`)
+  } catch (error) {
+    console.error(error)
+    flash(apiErrorMessage(error, '目的地日记查询失败'))
+  }
+}
+
+async function searchDiaryExactTitle() {
+  if (!diaryExactTitle.value.trim()) {
+    flash('请输入完整日记标题')
+    return
+  }
+  try {
+    diarySearchMode.value = 'exact'
+    const diary = await api.exactDiary(diaryExactTitle.value.trim())
+    diaryList.value = diary ? [diary] : []
+    flash(diary ? '已通过标题索引找到日记' : '没有找到该标题')
+  } catch (error) {
+    if (error.status === 404) {
+      diaryList.value = []
+      flash('没有找到该标题')
+      return
+    }
+    console.error(error)
+    flash(apiErrorMessage(error, '标题精确查询失败'))
+  }
 }
 
 async function searchDiaryList() {
@@ -1849,6 +2014,7 @@ async function searchDiaryList() {
     await loadDiaryList()
     return
   }
+  diarySearchMode.value = 'fulltext'
   const result = await api.searchDiaries(diaryQuery.value)
   diaryList.value = result.items
 }
@@ -1894,6 +2060,7 @@ function applyAiDraft() {
   diaryForm.content = buildDraftContent(draft) || draft.content || diaryForm.content
   diaryForm.interestsText = (draft.tags || []).join(', ')
   diaryForm.media = draftImages(draft)
+  diaryForm.mediaText = mediaTextFromList(diaryForm.media)
 }
 
 function ensureDraftCoverPrompt(draft) {
@@ -1916,6 +2083,17 @@ function buildDraftContent(draft) {
 
 function draftImages(draft) {
   return [draft.coverImageUrl, ...(draft.paragraphs || []).map((item) => item.imageUrl)].filter(Boolean)
+}
+
+function parseMediaText(text) {
+  return String(text || '')
+    .split(/\n|,|，/)
+    .map((item) => item.trim())
+    .filter(Boolean)
+}
+
+function mediaTextFromList(media) {
+  return (media || []).join('\n')
 }
 
 function textCoverUrl(draft) {
@@ -1986,8 +2164,13 @@ async function regenerateDraftImage(type, index = 0) {
 
 function resetDiaryFeed() {
   diaryQuery.value = ''
+  diaryExactTitle.value = ''
+  diaryDestinationQuery.value = ''
+  diaryInterest.value = ''
+  diaryOrderBy.value = 'popularity'
+  diarySearchMode.value = 'recommend'
   selectedDiaryRegion.value = ''
-  loadDiaryList()
+  loadDiaryRecommendations()
 }
 
 async function openDiaryDetail(diary) {
@@ -2030,7 +2213,7 @@ async function submitDiary() {
     destination: destinationText || diaryForm.destination,
     author: currentUser.value.displayName,
     content: diaryForm.content,
-    media: diaryForm.media || [],
+    media: parseMediaText(diaryForm.mediaText).length ? parseMediaText(diaryForm.mediaText) : diaryForm.media || [],
     interests: interestsFromText(diaryForm.interestsText)
   }
   try {
@@ -2062,6 +2245,7 @@ function editDiary(diary) {
   diaryForm.content = diary.content
   diaryForm.interestsText = (diary.interests || []).join(', ')
   diaryForm.media = diary.media || []
+  diaryForm.mediaText = mediaTextFromList(diaryForm.media)
   diaryView.value = 'create'
 }
 
@@ -2072,6 +2256,7 @@ function resetDiaryForm() {
   diaryForm.destination = ''
   diaryForm.content = ''
   diaryForm.interestsText = ''
+  diaryForm.mediaText = ''
   diaryForm.media = []
   generatedAiDraft.value = null
 }
@@ -2107,58 +2292,95 @@ async function removeDiary(diaryOrId) {
 }
 
 async function login() {
-  if (!authForm.username.trim() || !authForm.password.trim()) {
+  if (!loginForm.username.trim() || !loginForm.password.trim()) {
     flash('请输入用户名和密码')
     return
   }
+  authLoading.value = true
   try {
     currentUser.value = await api.login({
-      username: authForm.username.trim(),
-      password: authForm.password
+      username: loginForm.username.trim(),
+      password: loginForm.password
     })
     persistUser(currentUser.value)
     syncCurrentUserForms()
     resetDiaryForm()
+    resetAuthForms()
     flash(`欢迎回来，${currentUser.value.displayName}`)
   } catch (error) {
     console.error(error)
     flash(apiErrorMessage(error, '登录失败'))
+  } finally {
+    authLoading.value = false
   }
 }
 
 async function register() {
-  if (!authForm.username.trim() || !authForm.password.trim() || !authForm.displayName.trim()) {
+  if (!registerForm.username.trim() || !registerForm.password.trim() || !registerForm.displayName.trim()) {
     flash('注册需要填写用户名、密码和昵称')
     return
   }
+  if (registerForm.username.trim().length < 3) {
+    flash('用户名至少需要 3 个字符')
+    return
+  }
+  if (registerForm.password.length < 6) {
+    flash('密码至少需要 6 位')
+    return
+  }
+  if (registerForm.password !== registerForm.confirmPassword) {
+    flash('两次输入的密码不一致')
+    return
+  }
+  if (registerForm.email.trim() && !isValidEmail(registerForm.email.trim())) {
+    flash('邮箱格式不正确')
+    return
+  }
+  authLoading.value = true
   try {
     currentUser.value = await api.register({
-      username: authForm.username.trim(),
-      password: authForm.password,
-      displayName: authForm.displayName.trim(),
-      email: authForm.email.trim(),
-      interests: interestsFromText(authForm.interestsText),
+      username: registerForm.username.trim(),
+      password: registerForm.password,
+      displayName: registerForm.displayName.trim(),
+      email: registerForm.email.trim(),
+      interests: interestsFromText(registerForm.interestsText),
       bio: '新注册用户'
     })
     persistUser(currentUser.value)
     syncCurrentUserForms()
     resetDiaryForm()
+    resetAuthForms()
     flash(`注册成功，当前用户：${currentUser.value.displayName}`)
   } catch (error) {
     console.error(error)
     flash(apiErrorMessage(error, '注册失败'))
+  } finally {
+    authLoading.value = false
   }
 }
 
 async function saveProfile() {
   if (!currentUser.value) return
+  const oldDisplayName = currentUser.value.displayName
+  if (!profileForm.displayName.trim()) {
+    flash('昵称不能为空')
+    return
+  }
+  if (profileForm.email.trim() && !isValidEmail(profileForm.email.trim())) {
+    flash('邮箱格式不正确')
+    return
+  }
   try {
     currentUser.value = await api.updateUser(currentUser.value.id, {
-      displayName: profileForm.displayName,
-      email: profileForm.email,
+      displayName: profileForm.displayName.trim(),
+      email: profileForm.email.trim(),
       interests: interestsFromText(profileForm.interestsText),
-      bio: profileForm.bio
+      bio: profileForm.bio.trim()
     })
+    if (oldDisplayName && oldDisplayName !== currentUser.value.displayName) {
+      previousDisplayNames.value = [...new Set([...previousDisplayNames.value, oldDisplayName])]
+      persistDisplayNames(previousDisplayNames.value)
+    }
     persistUser(currentUser.value)
     syncCurrentUserForms()
     flash('个人资料已保存')
@@ -2168,9 +2390,26 @@ async function saveProfile() {
   }
 }
 
+function isValidEmail(email) {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
+}
+
+function resetAuthForms() {
+  loginForm.username = ''
+  loginForm.password = ''
+  registerForm.username = ''
+  registerForm.password = ''
+  registerForm.confirmPassword = ''
+  registerForm.displayName = ''
+  registerForm.email = ''
+  registerForm.interestsText = ''
+}
+
 function logout() {
   currentUser.value = null
+  previousDisplayNames.value = []
   persistUser(null)
+  persistDisplayNames([])
   syncCurrentUserForms()
   resetDiaryForm()
   flash('已退出登录')

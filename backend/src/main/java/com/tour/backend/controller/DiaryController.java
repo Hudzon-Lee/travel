@@ -36,8 +36,9 @@ public class DiaryController {
 
     @GetMapping("/recommend")
     public List<Diary> recommend(@RequestParam(required = false) String interest,
+                                 @RequestParam(defaultValue = "popularity") String orderBy,
                                  @RequestParam(defaultValue = "10") int topK) {
-        return diaryService.recommend(interest, topK);
+        return diaryService.recommend(interest, orderBy, topK);
     }
 
     @GetMapping

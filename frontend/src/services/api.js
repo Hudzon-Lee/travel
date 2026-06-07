@@ -61,10 +61,17 @@ export const api = {
         startNodeId ? `&startNodeId=${encodeURIComponent(startNodeId)}` : ''
       }`
     ),
-  recommendDiaries: (interest = '') => request(`/diaries/recommend?interest=${encodeURIComponent(interest)}`),
-  listDiaries: (destination = '') => request(`/diaries${destination ? `?destination=${encodeURIComponent(destination)}` : ''}`),
+  recommendDiaries: (interest = '', orderBy = 'popularity', topK = 10) =>
+    request(
+      `/diaries/recommend?interest=${encodeURIComponent(interest)}&orderBy=${encodeURIComponent(orderBy)}&topK=${encodeURIComponent(topK)}`
+    ),
+  listDiaries: (destination = '', orderBy = 'popularity') =>
+    request(
+      `/diaries?orderBy=${encodeURIComponent(orderBy)}${destination ? `&destination=${encodeURIComponent(destination)}` : ''}`
+    ),
   authorDiaries: (name = '') => request(`/diaries/author${name ? `?name=${encodeURIComponent(name)}` : ''}`),
   searchDiaries: (query = '') => request(`/diaries/search?query=${encodeURIComponent(query)}`),
+  exactDiary: (title = '') => request(`/diaries/exact?title=${encodeURIComponent(title)}`),
   getDiary: (id) => request(`/diaries/${encodeURIComponent(id)}`),
   viewDiary: (id) =>
     request(`/diaries/${encodeURIComponent(id)}/view`, {

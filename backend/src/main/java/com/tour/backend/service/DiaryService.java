@@ -26,19 +26,14 @@ public class DiaryService {
         this.rankingService = rankingService;
     }
 
-    public List<Diary> recommend(String interest, int topK) {
-        return rankingService.topK(dataStore.diaries(), topK, diary -> {
-            double score = diary.popularity() + diary.rating() * 10;
-            if (interest != null && !interest.isBlank() && diary.interests().stream().anyMatch(item -> item.contains(interest))) {
-                score += 12;
-            }
-            return score;
-        });
+    public List<Diary> recommend(String interest, String orderBy, int topK) {
+        return rankingService.topK(dataStore.diaries(), topK, diary -> recommendScore(diary, interest, orderBy));
     }
 
     public SearchResponse<Diary> list(String destination, String orderBy) {
+        String normalizedDestination = destination == null ? "" : destination.trim().toLowerCase(Locale.ROOT);
         List<Diary> diaries = dataStore.diaries().stream()
-                .filter(diary -> destination == null || destination.isBlank() || diary.destination().equalsIgnoreCase(destination))
+                .filter(diary -> normalizedDestination.isBlank() || diary.destination().toLowerCase(Locale.ROOT).contains(normalizedDestination))
                 .sorted(resolveComparator(orderBy))
                 .toList();
         return new SearchResponse<>(destination, diaries.size(), diaries);
@@ -161,5 +156,32 @@ public class DiaryService {
             return Comparator.comparingDouble(Diary::rating).reversed();
         }
         return Comparator.comparingDouble(Diary::popularity).reversed();
+    }
+
+    private double recommendScore(Diary diary, String interest, String orderBy) {
+        double interestScore = interestScore(diary, interest);
+        if ("rating".equalsIgnoreCase(orderBy)) {
+            return diary.rating() * 10000 + diary.popularity() * 10 + interestScore;
+        }
+        if ("interest".equalsIgnoreCase(orderBy)) {
+            return interestScore * 10000 + diary.popularity() * 10 + diary.rating();
+        }
+        return diary.popularity() * 10000 + diary.rating() * 10 + interestScore;
+    }
+
+    private double interestScore(Diary diary, String interest) {
+        if (interest == null || interest.isBlank()) {
+            return diary.interests().size() * 5;
+        }
+        String normalized = interest.trim().toLowerCase(Locale.ROOT);
+        String content = (diary.title() + " " + diary.destination() + " " + diary.content()).toLowerCase(Locale.ROOT);
+        double score = content.contains(normalized) ? 30 : 0;
+        for (String item : diary.interests()) {
+            String tag = item.toLowerCase(Locale.ROOT);
+            if (tag.contains(normalized) || normalized.contains(tag)) {
+                score += 35;
+            }
+        }
+        return score;
     }
 }
