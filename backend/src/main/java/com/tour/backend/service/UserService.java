@@ -59,7 +59,7 @@ public class UserService {
                 request.password(),
                 displayName,
                 email,
-                "游客",
+                "普通用户",
                 request.interests() == null ? List.of() : request.interests(),
                 request.bio() == null ? "" : request.bio()
         );

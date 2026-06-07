@@ -1,7 +1,12 @@
 <template>
   <div class="app-shell">
+    <div class="scene-glow scene-glow-a"></div>
+    <div class="scene-glow scene-glow-b"></div>
+    <div class="scene-split"></div>
+
     <aside class="sidebar">
-      <div>
+      <div class="brand-card">
+        <div class="brand-mark">T</div>
         <p class="sidebar-kicker">Smart Travel OS</p>
         <h1>个性化旅游系统</h1>
         <p class="sidebar-copy">真实地点检索、路线导航、旅游日记与用户资料统一管理。</p>
@@ -23,7 +28,7 @@
       <div class="profile-card" v-if="currentUser">
         <div class="profile-head">
           <strong>{{ currentUser.displayName }}</strong>
-          <span>{{ currentUser.role }}</span>
+          <span>{{ currentUserRoleLabel }}</span>
         </div>
         <p>{{ currentUser.bio || '暂无个人简介' }}</p>
         <div class="tag-row">
@@ -33,6 +38,28 @@
     </aside>
 
     <main class="content">
+      <header class="topbar">
+        <div>
+          <p class="topbar-kicker">Travel Intelligence Console</p>
+          <h2>{{ currentSectionTitle }}</h2>
+        </div>
+        <div class="topbar-actions">
+          <button class="icon-pill" title="消息提醒">⌁</button>
+          <button class="icon-pill" title="系统设置">⚙</button>
+          <button v-if="!currentUser" class="login-chip" @click="goAuth('login')">
+            <span class="avatar-ring guest-avatar">游</span>
+            <span>登录 / 注册</span>
+          </button>
+          <button v-else class="user-chip" @click="goAuth('profile')">
+            <span class="avatar-ring">{{ currentUser.displayName.slice(0, 1).toUpperCase() }}</span>
+            <span>
+              <strong>{{ currentUser.displayName }}</strong>
+              <small>{{ currentUserRoleLabel }}</small>
+            </span>
+          </button>
+        </div>
+      </header>
+
       <section v-if="currentSection === 'travel'" class="section-stack">
         <div class="search-panel travel-hero">
           <div class="brand-block">
@@ -799,42 +826,65 @@
       </section>
 
       <section v-if="currentSection === 'users'" class="section-stack">
-        <div v-if="!currentUser" class="auth-layout">
-          <div class="panel auth-panel">
-            <div class="panel-header">
+        <div v-if="!currentUser" class="auth-scene">
+          <div class="auth-showcase">
+            <p class="eyebrow">Account Gateway</p>
+            <h2>登录后，旅行数据才真正属于你。</h2>
+            <p>发布日记、管理路线、同步兴趣标签和评分记录，都从这里开始。你也可以先返回其他页面继续游客浏览。</p>
+            <div class="showcase-orbit">
+              <span>景点推荐</span>
+              <span>日记评分</span>
+              <span>路线收藏</span>
+            </div>
+            <div class="showcase-stats">
               <div>
-                <p>Account</p>
-                <h3>登录账号</h3>
+                <strong>200+</strong>
+                <span>景点/高校数据</span>
               </div>
-              <p>已有账号直接登录，登录后可发布日记、管理个人内容和维护资料。</p>
-            </div>
-            <div class="form-grid">
-              <label>
-                <span>用户名</span>
-                <input v-model="loginForm.username" class="text-input" placeholder="用户名" @keyup.enter="login" />
-              </label>
-              <label>
-                <span>密码</span>
-                <input v-model="loginForm.password" type="password" class="text-input" placeholder="密码" @keyup.enter="login" />
-              </label>
-            </div>
-            <div class="action-row">
-              <button class="primary-btn" :disabled="authLoading" @click="login">{{ authLoading ? '登录中' : '登录' }}</button>
+              <div>
+                <strong>TopK</strong>
+                <span>推荐排序算法</span>
+              </div>
+              <div>
+                <strong>AMap</strong>
+                <span>真实地图导航</span>
+              </div>
             </div>
           </div>
 
-          <div class="panel auth-panel">
-            <div class="panel-header">
+          <div class="auth-card">
+            <div class="auth-card__header">
               <div>
-                <p>New User</p>
-                <h3>注册新用户</h3>
+                <p>{{ authMode === 'login' ? 'Welcome Back' : 'Create Account' }}</p>
+                <h3>{{ authMode === 'login' ? '登录账号' : '注册新用户' }}</h3>
               </div>
-              <p>注册时请填写昵称和兴趣，系统会用于日记发布和个性化推荐。</p>
+              <button class="ghost-btn small" @click="switchSection('travel')">先去浏览</button>
             </div>
-            <div class="form-grid">
+            <div class="auth-switch">
+              <button :class="{ active: authMode === 'login' }" @click="authMode = 'login'">登录</button>
+              <button :class="{ active: authMode === 'register' }" @click="authMode = 'register'">注册</button>
+            </div>
+
+            <div v-if="authMode === 'login'" class="auth-form">
+              <label>
+                <span>用户名</span>
+                <input v-model="loginForm.username" class="text-input" placeholder="输入用户名" @keyup.enter="login" />
+              </label>
+              <label>
+                <span>密码</span>
+                <input v-model="loginForm.password" type="password" class="text-input" placeholder="输入密码" @keyup.enter="login" />
+              </label>
+              <button class="primary-btn full" :disabled="authLoading" @click="login">{{ authLoading ? '登录中' : '登录进入系统' }}</button>
+            </div>
+
+            <div v-else class="auth-form register">
               <label>
                 <span>用户名</span>
                 <input v-model="registerForm.username" class="text-input" placeholder="不少于 3 个字符" />
+              </label>
+              <label>
+                <span>昵称</span>
+                <input v-model="registerForm.displayName" class="text-input" placeholder="用于日记作者展示" />
               </label>
               <label>
                 <span>密码</span>
@@ -844,11 +894,7 @@
                 <span>确认密码</span>
                 <input v-model="registerForm.confirmPassword" type="password" class="text-input" placeholder="再次输入密码" @keyup.enter="register" />
               </label>
-              <label>
-                <span>昵称</span>
-                <input v-model="registerForm.displayName" class="text-input" placeholder="用于日记作者展示" />
-              </label>
-              <label>
+              <label class="full-span">
                 <span>邮箱</span>
                 <input v-model="registerForm.email" class="text-input" placeholder="如 tour@example.com" />
               </label>
@@ -856,29 +902,9 @@
                 <span>兴趣标签</span>
                 <input v-model="registerForm.interestsText" class="text-input" placeholder="摄影, 美食, 建筑" />
               </label>
-            </div>
-            <div class="action-row">
-              <button class="primary-btn" :disabled="authLoading" @click="register">{{ authLoading ? '提交中' : '注册并登录' }}</button>
-              <button class="ghost-btn" @click="resetAuthForms">清空</button>
-            </div>
-          </div>
-
-          <div class="panel auth-side-card">
-            <div class="panel-header">
-              <h3>登录后可以做什么</h3>
-            </div>
-            <div class="profile-kpi-grid">
-              <div>
-                <strong>发布日记</strong>
-                <span>记录具体地点、路线体验和美食推荐。</span>
-              </div>
-              <div>
-                <strong>管理内容</strong>
-                <span>编辑或删除自己发布的旅行日记。</span>
-              </div>
-              <div>
-                <strong>维护资料</strong>
-                <span>更新昵称、邮箱、兴趣标签和个人简介。</span>
+              <div class="action-row full-span">
+                <button class="primary-btn" :disabled="authLoading" @click="register">{{ authLoading ? '提交中' : '注册并登录' }}</button>
+                <button class="ghost-btn" @click="resetAuthForms">清空</button>
               </div>
             </div>
           </div>
@@ -890,7 +916,7 @@
             <div class="profile-overview-body">
               <p>Signed In</p>
               <h3>{{ currentUser.displayName }}</h3>
-              <span>{{ currentUser.role }} · {{ currentUser.email }}</span>
+              <span>{{ currentUserRoleLabel }} · {{ currentUser.email }}</span>
               <div class="tag-row">
                 <span v-for="tag in currentUser.interests" :key="tag" class="tag">{{ tag }}</span>
               </div>
@@ -960,6 +986,7 @@ const navItems = [
 ]
 
 const currentSection = ref('travel')
+const authMode = ref('login')
 const message = ref('')
 const city = ref('北京')
 const keyword = ref('热门景点')
@@ -1096,6 +1123,12 @@ const configWarning = computed(() => {
   if (!amapConfig.value.jsApiKey) return '地图展示需要配置 AMAP_JS_API_KEY。'
   if (!amapConfig.value.webServiceReady) return '真实地点搜索与路线规划需要配置 AMAP_WEB_SERVICE_KEY。'
   return ''
+})
+
+const currentSectionTitle = computed(() => navItems.find((item) => item.key === currentSection.value)?.label || '智能旅行')
+const currentUserRoleLabel = computed(() => {
+  if (!currentUser.value) return '游客'
+  return currentUser.value.role === '游客' ? '已登录用户' : currentUser.value.role
 })
 
 const originPlace = computed(() => findPlace(originId.value))
@@ -1239,6 +1272,11 @@ async function switchSection(section) {
     resetInternalResolveForm()
     await resolveInternalSite()
   }
+}
+
+function goAuth(mode = 'login') {
+  authMode.value = mode === 'profile' ? 'login' : mode
+  currentSection.value = 'users'
 }
 
 function point(place) {
