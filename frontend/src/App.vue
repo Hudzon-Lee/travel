@@ -34,142 +34,258 @@
 
     <main class="content">
       <section v-if="currentSection === 'travel'" class="section-stack">
-        <div class="search-panel">
+        <div class="search-panel travel-hero">
           <div class="brand-block">
-            <p>AMap Travel Planner</p>
-            <h2>真实旅游地点搜索与导航</h2>
-            <span>通过高德地图查询真实 POI，选择任意地点设为起点或终点，再进行步行路线规划。</span>
+            <p>Travel Recommendation</p>
+            <h2>当地景点与高校推荐榜</h2>
+            <span>先选择当前城市和兴趣，系统按热度、评价和兴趣匹配推荐当地景点与学校；点击榜单卡片后进入独立介绍和导航地图。</span>
           </div>
 
           <div class="search-grid">
             <label>
-              <span>城市</span>
+              <span>当前地点 / 城市</span>
               <input v-model="city" class="text-input" placeholder="北京 / 上海 / 成都" />
             </label>
             <label>
-              <span>地点关键词</span>
+              <span>名称、类别、关键字</span>
               <input v-model="keyword" class="text-input" placeholder="故宫、博物馆、海边、古镇..." @keyup.enter="loadScenicPlaces" />
             </label>
+            <label>
+              <span>个人兴趣</span>
+              <input v-model="travelInterest" class="text-input" placeholder="摄影 / 历史 / 校园 / 亲子" @keyup.enter="loadScenicPlaces" />
+            </label>
+            <label>
+              <span>推荐类别</span>
+              <select v-model="travelCategory">
+                <option value="">全部景点和学校</option>
+                <option value="scenic">旅游景点</option>
+                <option value="school">高校 / 学校</option>
+                <option value="museum">博物馆展馆</option>
+                <option value="nature">自然公园</option>
+              </select>
+            </label>
+            <label>
+              <span>排序策略</span>
+              <select v-model="travelOrderBy">
+                <option value="popularity">旅游热度优先</option>
+                <option value="rating">评价优先</option>
+                <option value="interest">个人兴趣优先</option>
+              </select>
+            </label>
             <button class="primary-btn" :disabled="loading" @click="loadScenicPlaces">
-              {{ loading ? '搜索中' : '搜索地点' }}
+              {{ loading ? '推荐中' : '生成推荐榜' }}
             </button>
           </div>
 
           <div v-if="configWarning" class="notice warning">{{ configWarning }}</div>
         </div>
 
-        <section class="workspace">
-          <AmapPanel
-            class="map-area"
-            :config="amapConfig"
-            :places="mapPlaces"
-            :selected-place-id="selectedPlace?.id || ''"
-            :route-path="route?.path || []"
-            @select="selectPlace"
-          />
-
-          <aside class="side-panel">
-            <div class="panel-header">
-              <div>
-                <p>Destination</p>
-                <h3>地点结果</h3>
-              </div>
-              <span>{{ scenicPlaces.length }} 个</span>
+        <section v-if="travelView === 'list'" class="recommend-shell">
+          <div class="recommend-toolbar">
+            <div>
+              <p class="eyebrow">Top 10 without full sort</p>
+              <h3>{{ travelQuery.city }} 推荐榜</h3>
+              <span>按{{ travelOrderLabel }}从 {{ scenicPlaces.length }} 个动态地点中选出前 {{ rankedTravelPlaces.length }} 个，包含景点和高校。</span>
             </div>
-
-            <div class="route-picked">
-              <div>
-                <small>起点</small>
-                <strong>{{ originPlace?.name || '未选择' }}</strong>
-              </div>
-              <div>
-                <small>终点</small>
-                <strong>{{ destinationPlace?.name || '未选择' }}</strong>
-              </div>
-              <button class="primary-btn full" :disabled="!canRoute || routing" @click="planRoute">
-                {{ routing ? '规划中' : '开始导航' }}
-              </button>
+            <div class="recommend-pills">
+              <span>热度</span>
+              <span>评价</span>
+              <span>兴趣匹配</span>
             </div>
+          </div>
 
-            <div class="place-list">
-              <article
-                v-for="place in scenicPlaces"
-                :key="place.id"
-                class="place-card"
-                :class="{ active: selectedPlace?.id === place.id }"
-                @click="selectPlace(place)"
-              >
-                <img v-if="place.photos?.length" :src="place.photos[0]" :alt="place.name" />
-                <div>
-                  <strong>{{ place.name }}</strong>
-                  <span>{{ compactAddress(place) }}</span>
-                  <small>{{ place.type || '旅游地点' }}</small>
-                  <div class="mini-actions" @click.stop>
-                    <button class="ghost-btn small" @click="setRoutePoint('origin', place)">设为起点</button>
-                    <button class="ghost-btn small" @click="setRoutePoint('destination', place)">设为终点</button>
-                    <button class="ghost-btn small" :disabled="internalLoading" @click="enterInternalNavigation(place)">内部导航</button>
+          <div class="recommend-list">
+            <article
+              v-for="(place, index) in rankedTravelPlaces"
+              :key="place.id"
+              class="recommend-card"
+              @click="openTravelDetail(place)"
+            >
+              <div class="rank-badge">No.{{ index + 1 }}</div>
+              <img :src="placeImage(place)" :alt="place.name" />
+              <div class="recommend-body">
+                <div class="recommend-title">
+                  <div>
+                    <strong>{{ place.name }}</strong>
+                    <span>{{ compactAddress(place) }}</span>
                   </div>
+                  <small>{{ placeCategory(place) }}</small>
                 </div>
-              </article>
-            </div>
-          </aside>
+                <p>{{ placeSummary(place) }}</p>
+                <div class="score-grid">
+                    <span>旅游热度 <b>{{ placePopularity(place) }}</b></span>
+                  <span>评价 <b>{{ formatScore(placeRating(place)) }}</b></span>
+                  <span>兴趣 <b>{{ placeInterestScore(place) }}</b></span>
+                </div>
+              </div>
+              <button class="ghost-btn small" @click.stop="openTravelDetail(place)">查看介绍</button>
+            </article>
+          </div>
+
+          <div v-if="!rankedTravelPlaces.length" class="empty-state">还没有推荐结果，请换一个城市、类别或关键字重新生成。</div>
         </section>
 
-        <section class="detail-grid">
-          <article class="panel">
-            <div class="panel-header">
-              <div>
-                <p>Route</p>
-                <h3>导航详情</h3>
+        <section v-else class="travel-detail-page">
+          <button class="ghost-btn" @click="backToTravelList">返回推荐榜</button>
+
+          <article v-if="selectedRecommendation" class="destination-profile">
+            <img :src="placeImage(selectedRecommendation)" :alt="selectedRecommendation.name" />
+            <div>
+              <p class="eyebrow">{{ placeCategory(selectedRecommendation) }}</p>
+              <h2>{{ selectedRecommendation.name }}</h2>
+              <p>{{ placeSummary(selectedRecommendation) }}</p>
+              <div class="score-grid wide">
+                <span>旅游热度 <b>{{ placePopularity(selectedRecommendation) }}</b></span>
+                <span>综合评价 <b>{{ formatScore(placeRating(selectedRecommendation)) }}</b></span>
+                <span>兴趣匹配 <b>{{ placeInterestScore(selectedRecommendation) }}</b></span>
+                <span>开放时间 <b>{{ selectedRecommendation.openTime || '以景区/学校公告为准' }}</b></span>
+              </div>
+              <div class="action-row">
+                <button class="primary-btn" @click="setRoutePoint('destination', selectedRecommendation)">设为旅游目的地</button>
+                <button class="ghost-btn" @click="setRoutePoint('origin', selectedRecommendation)">设为当前位置</button>
+                <button class="ghost-btn" :disabled="internalLoading" @click="enterInternalNavigation(selectedRecommendation)">进入内部导航</button>
               </div>
             </div>
-            <div v-if="route" class="route-summary">
-              <strong>{{ formatDistance(route.distance) }}</strong>
-              <span>预计 {{ formatDuration(route.duration) }}</span>
-            </div>
-            <ol v-if="route?.instructions?.length" class="instruction-list">
-              <li v-for="step in route.instructions" :key="step">{{ step }}</li>
-            </ol>
-            <div v-else class="empty-state">在右侧地点卡片中设置起点和终点，然后点击“开始导航”。</div>
           </article>
 
-          <article class="panel">
-            <div class="panel-header">
-              <div>
-                <p>Food</p>
-                <h3>附近美食与评分</h3>
-              </div>
-              <button class="ghost-btn" :disabled="!selectedPlace || foodLoading" @click="loadFoods">
-                {{ foodLoading ? '加载中' : '刷新美食' }}
-              </button>
-            </div>
-            <div v-if="selectedPlace" class="selected-place">当前地点：{{ selectedPlace.name }}</div>
-            <div class="food-list">
-              <article v-for="food in foods" :key="food.id" class="food-card">
+          <section class="workspace travel-map-workspace">
+            <AmapPanel
+              class="map-area"
+              :config="amapConfig"
+              :places="mapPlaces"
+              :selected-place-id="selectedPlace?.id || ''"
+              :route-path="route?.path || []"
+              @select="selectPlace"
+            />
+
+            <aside class="side-panel">
+              <div class="panel-header">
                 <div>
-                  <strong>{{ food.name }}</strong>
-                  <span>{{ food.address || food.businessArea || food.district }}</span>
-                  <small>
-                    高德评分 {{ formatScore(food.rating) }}
-                    <template v-if="food.cost"> · 人均 {{ Math.round(food.cost) }} 元</template>
-                    <template v-if="food.userRating"> · 用户评分 {{ food.userRating.toFixed(1) }} / {{ food.userRatingCount }} 人</template>
-                  </small>
+                  <p>Navigation</p>
+                  <h3>导航地图</h3>
                 </div>
-                <div class="rating-row" aria-label="美食评分">
-                  <button
-                    v-for="score in 5"
-                    :key="`${food.id}-${score}`"
-                    class="star-btn"
-                    :class="{ active: score <= Math.round(food.userRating || food.rating || 0) }"
-                    @click="rateFood(food, score)"
-                  >
-                    ★
-                  </button>
+              </div>
+
+              <div class="route-picked">
+                <div>
+                  <small>当前位置</small>
+                  <strong>{{ originPlace?.name || '未选择' }}</strong>
                 </div>
-              </article>
-            </div>
-            <div v-if="!foods.length" class="empty-state">选择一个地点后，会按坐标查询周边真实餐饮 POI。</div>
-          </article>
+                <div>
+                  <small>目的地</small>
+                  <strong>{{ destinationPlace?.name || selectedRecommendation?.name || '未选择' }}</strong>
+                </div>
+                <button class="primary-btn full" :disabled="!canRoute || routing" @click="planRoute">
+                  {{ routing ? '规划中' : '开始导航' }}
+                </button>
+              </div>
+
+              <div v-if="route" class="route-summary">
+                <strong>{{ formatDistance(route.distance) }}</strong>
+                <span>预计 {{ formatDuration(route.duration) }}</span>
+              </div>
+              <ol v-if="route?.instructions?.length" class="instruction-list compact">
+                <li v-for="step in route.instructions" :key="step">{{ step }}</li>
+              </ol>
+              <div v-else class="empty-state">把一个地点设为当前位置、另一个地点设为目的地后，即可调用高德路线规划。</div>
+            </aside>
+          </section>
+
+          <section class="detail-grid">
+            <article class="panel">
+              <div class="panel-header">
+                <div>
+                  <p>Nearby</p>
+                  <h3>附近美食与评分</h3>
+                </div>
+                <button class="ghost-btn" :disabled="!selectedPlace || foodLoading" @click="loadFoods">
+                  {{ foodLoading ? '加载中' : '刷新美食' }}
+                </button>
+              </div>
+              <div v-if="selectedPlace" class="selected-place">当前地点：{{ selectedPlace.name }}</div>
+              <div class="food-filter-grid">
+                <label>
+                  <span>美食模糊查询</span>
+                  <input v-model="foodQuery" class="text-input" placeholder="美食名称 / 菜系 / 饭店或窗口" @keyup.enter="applyFoodRecommendation" />
+                </label>
+                <label>
+                  <span>菜系过滤</span>
+                  <select v-model="foodCuisine" @change="applyFoodRecommendation">
+                    <option value="">全部菜系</option>
+                    <option v-for="cuisine in foodCuisineOptions" :key="cuisine" :value="cuisine">{{ cuisine }}</option>
+                  </select>
+                </label>
+                <label>
+                  <span>排序策略</span>
+                  <select v-model="foodOrderBy" @change="applyFoodRecommendation">
+                    <option value="rating">评价优先</option>
+                    <option value="popularity">热度优先</option>
+                    <option value="distance">距离优先</option>
+                  </select>
+                </label>
+                <button class="ghost-btn" @click="applyFoodRecommendation">筛选排序</button>
+              </div>
+              <p class="food-ranking-note">
+                {{ foodOrderLabel }}，从 {{ filteredFoodCount }} 个匹配美食中取前 {{ rankedFoods.length }} 个。
+              </p>
+              <div class="food-list">
+                <article v-for="(food, index) in rankedFoods" :key="food.id" class="food-card">
+                  <div>
+                    <strong>No.{{ index + 1 }} {{ food.name }}</strong>
+                    <span>{{ food.address || food.businessArea || food.district }}</span>
+                    <small>
+                      {{ foodCuisineOf(food) }} · 热度 {{ foodPopularity(food) }} · 评价 {{ formatScore(foodRating(food)) }} · 距离 {{ foodDistanceText(food) }}
+                      <template v-if="food.cost"> · 人均 {{ Math.round(food.cost) }} 元</template>
+                      <template v-if="food.userRating"> · 用户评分 {{ food.userRating.toFixed(1) }} / {{ food.userRatingCount }} 人</template>
+                    </small>
+                    <small v-if="foodQuery.trim()">匹配内容：{{ foodMatchHint(food) }}</small>
+                    <div class="mini-actions">
+                      <button class="ghost-btn small" @click="setRoutePoint('origin', food)">设为当前位置</button>
+                      <button class="ghost-btn small" @click="setRoutePoint('destination', food)">设为目的地</button>
+                    </div>
+                  </div>
+                  <div class="rating-row" aria-label="美食评分">
+                    <button
+                      v-for="score in 5"
+                      :key="`${food.id}-${score}`"
+                      class="star-btn"
+                      :class="{ active: score <= Math.round(food.userRating || food.rating || 0) }"
+                      @click="rateFood(food, score)"
+                    >
+                      ★
+                    </button>
+                  </div>
+                </article>
+              </div>
+              <div v-if="!rankedFoods.length" class="empty-state">暂无匹配美食，可换一个菜系、名称或饭店窗口关键字。</div>
+            </article>
+
+            <article class="panel">
+              <div class="panel-header">
+                <div>
+                  <p>More</p>
+                  <h3>同城候选地点</h3>
+                </div>
+                <span>{{ scenicPlaces.length }} 个</span>
+              </div>
+              <div class="place-list compact">
+                <article
+                  v-for="place in rankedTravelPlaces"
+                  :key="`candidate-${place.id}`"
+                  class="place-card"
+                  :class="{ active: selectedPlace?.id === place.id }"
+                  @click="openTravelDetail(place)"
+                >
+                  <img :src="placeImage(place)" :alt="place.name" />
+                  <div>
+                    <strong>{{ place.name }}</strong>
+                    <span>{{ compactAddress(place) }}</span>
+                    <small>{{ placeCategory(place) }} · 热度 {{ placePopularity(place) }}</small>
+                  </div>
+                </article>
+              </div>
+            </article>
+          </section>
         </section>
       </section>
 
@@ -177,8 +293,8 @@
         <div class="search-panel">
           <div class="brand-block">
             <p>Internal Graph Navigation</p>
-            <h2>{{ internalSite?.name || '北京邮电大学沙河校区内部导航' }}</h2>
-            <span>面向北京邮电大学沙河校区的校门、教学楼、图书馆、食堂、宿舍和生活设施，构建稳定可用的校区内部导航。</span>
+            <h2>{{ internalResolveForm.name || '北京邮电大学沙河校区内部导航' }}</h2>
+            <span>内部导航当前复用北京邮电大学沙河校区模板，进入不同景点时仅同步显示名称。</span>
           </div>
           <div class="search-grid">
             <label>
@@ -773,15 +889,32 @@ const currentSection = ref('travel')
 const message = ref('')
 const city = ref('北京')
 const keyword = ref('热门景点')
+const travelInterest = ref('')
+const travelCategory = ref('')
+const travelOrderBy = ref('popularity')
+const travelView = ref('list')
+const travelQuery = reactive({
+  city: '北京',
+  keyword: '热门景点',
+  interest: '',
+  category: '',
+  orderBy: 'popularity'
+})
 const amapConfig = ref(null)
 const scenicPlaces = ref([])
+const rankedTravelList = ref([])
 const selectedPlace = ref(null)
+const selectedRecommendation = ref(null)
 const foods = ref([])
+const rankedFoods = ref([])
 const route = ref(null)
 const originId = ref('')
 const destinationId = ref('')
 const loading = ref(false)
 const foodLoading = ref(false)
+const foodQuery = ref('')
+const foodCuisine = ref('')
+const foodOrderBy = ref('rating')
 const routing = ref(false)
 const aiDiaryGenerating = ref(false)
 const imageRegenerating = ref('')
@@ -881,9 +1014,24 @@ const configWarning = computed(() => {
 const originPlace = computed(() => findPlace(originId.value))
 const destinationPlace = computed(() => findPlace(destinationId.value))
 const canRoute = computed(() => originPlace.value && destinationPlace.value && originId.value !== destinationId.value)
+const rankedTravelPlaces = computed(() => rankedTravelList.value)
+const travelOrderLabel = computed(() => {
+  if (travelQuery.orderBy === 'rating') return '评价优先'
+  if (travelQuery.orderBy === 'interest') return '兴趣匹配优先'
+  return '旅游热度优先'
+})
+const foodCuisineOptions = computed(() =>
+  [...new Set(foods.value.map((food) => foodCuisineOf(food)).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'zh-CN'))
+)
+const filteredFoodCount = computed(() => filterFoods(foods.value).length)
+const foodOrderLabel = computed(() => {
+  if (foodOrderBy.value === 'popularity') return '按热度排序'
+  if (foodOrderBy.value === 'distance') return '按距离排序'
+  return '按评价排序'
+})
 const mapPlaces = computed(() => {
-  const merged = [...scenicPlaces.value]
-  foods.value.slice(0, 8).forEach((food) => {
+  const merged = selectedRecommendation.value ? [selectedRecommendation.value] : [...rankedTravelPlaces.value]
+  rankedFoods.value.slice(0, 10).forEach((food) => {
     if (!merged.some((item) => item.id === food.id)) merged.push(food)
   })
   return merged
@@ -998,11 +1146,250 @@ function point(place) {
 }
 
 function findPlace(id) {
-  return scenicPlaces.value.find((place) => place.id === id)
+  return [...scenicPlaces.value, ...foods.value].find((place) => place.id === id)
 }
 
 function compactAddress(place) {
   return [place.cityName, place.district, place.address].filter(Boolean).join(' · ') || '暂无地址'
+}
+
+function normalizeText(value = '') {
+  return String(value || '').toLowerCase()
+}
+
+function placeText(place) {
+  return `${place.name || ''} ${place.type || ''} ${place.address || ''} ${place.district || ''} ${place.businessArea || ''}`
+}
+
+function placeCategory(place) {
+  const text = placeText(place)
+  if (/大学|学院|学校|校区|高校|中学|小学/.test(text)) return '高校 / 学校'
+  if (/博物馆|纪念馆|美术馆|科技馆|展览馆|图书馆/.test(text)) return '博物馆展馆'
+  if (/公园|森林|湿地|湖|山|风景|自然|植物园/.test(text)) return '自然公园'
+  return '旅游景点'
+}
+
+function activeTravelQuery(query = travelQuery) {
+  return query
+}
+
+function placeMatchesCategory(place, query = activeTravelQuery()) {
+  if (!query.category) return true
+  const category = placeCategory(place)
+  if (query.category === 'school') return category.includes('学校')
+  if (query.category === 'museum') return category.includes('博物馆')
+  if (query.category === 'nature') return category.includes('自然')
+  return category === '旅游景点'
+}
+
+function stableNumber(place, salt = 0) {
+  const text = `${place.id || ''}${place.name || ''}${place.address || ''}${salt}`
+  let hash = 0
+  for (let i = 0; i < text.length; i++) {
+    hash = (hash * 31 + text.charCodeAt(i)) % 1000003
+  }
+  return hash
+}
+
+function placeRating(place) {
+  const realRating = Number(place.userRating || place.rating || 0)
+  if (realRating > 0) return Math.max(3.1, Math.min(5, Number(realRating.toFixed(1))))
+  const value = 3.2 + (stableNumber(place, 17) % 18) / 10
+  return Math.min(4.9, Number(value.toFixed(1)))
+}
+
+function placePopularity(place) {
+  const text = placeText(place)
+  let base = 35 + (stableNumber(place, 29) % 46)
+  if (place.photos?.length) base += 6
+  if (place.rating) base += Math.round((Number(place.rating) - 3.5) * 5)
+  if (/故宫|长城|西湖|外滩|兵马俑|迪士尼|环球|黄山|泰山/.test(text)) base += 18
+  if (/大学|学院|学校|校区/.test(text)) base += 4
+  if (/公园|博物馆|古城|寺|山|湖/.test(text)) base += 7
+  return Math.max(28, Math.min(98, Math.round(base)))
+}
+
+function placeInterestScore(place, query = activeTravelQuery()) {
+  const interest = normalizeText(query.interest || query.keyword).trim()
+  if (!interest) return 24 + (stableNumber(place, 41) % 52)
+  const text = normalizeText(placeText(place))
+  const tokens = interest.split(/\s+|、|，|,|和|与/).filter(Boolean)
+  const matched = tokens.filter((token) => text.includes(token)).length
+  const categoryBoost = placeCategory(place).includes('学校') && /校园|学校|高校|大学/.test(interest) ? 18 : 0
+  const value = 22 + (stableNumber(place, 53) % 44) + matched * 18 + categoryBoost
+  return Math.max(18, Math.min(96, value))
+}
+
+function travelScore(place, query = activeTravelQuery()) {
+  if (!placeMatchesCategory(place, query)) return -Infinity
+  const rating = placeRating(place) * 20
+  const popularity = placePopularity(place)
+  const interest = placeInterestScore(place, query)
+  if (query.orderBy === 'rating') return rating * 10000 + popularity * 10 + interest
+  if (query.orderBy === 'interest') return interest * 10000 + popularity * 10 + rating
+  return popularity * 10000 + rating * 10 + interest
+}
+
+function topKPlaces(items, k, scoreFn) {
+  const selected = []
+  for (const item of items) {
+    const score = scoreFn(item)
+    if (!Number.isFinite(score)) continue
+    const candidate = { item, score }
+    if (selected.length < k) {
+      selected.push(candidate)
+      continue
+    }
+    let minIndex = 0
+    for (let i = 1; i < selected.length; i++) {
+      if (selected[i].score < selected[minIndex].score) minIndex = i
+    }
+    if (score > selected[minIndex].score) {
+      selected[minIndex] = candidate
+    }
+  }
+  return selected
+    .sort((a, b) => b.score - a.score)
+    .map((entry) => entry.item)
+}
+
+function placeImage(place) {
+  if (place.photos?.length) return place.photos[0]
+  const title = encodeURIComponent((place.name || '目的地').slice(0, 18))
+  const category = placeCategory(place)
+  const bg = category.includes('学校') ? 'dbeafe' : category.includes('自然') ? 'd9f99d' : category.includes('博物馆') ? 'fde68a' : 'fed7aa'
+  const fg = category.includes('学校') ? '1d4ed8' : category.includes('自然') ? '3f6212' : category.includes('博物馆') ? '92400e' : '9a3412'
+  return `data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='720' height='420'><rect width='720' height='420' fill='%23${bg}'/><circle cx='580' cy='82' r='110' fill='%23ffffff' opacity='.38'/><path d='M0 322 C150 260 250 340 388 282 C500 236 592 278 720 220 L720 420 L0 420 Z' fill='%23ffffff' opacity='.45'/><text x='54' y='214' fill='%23${fg}' font-size='42' font-family='Microsoft YaHei, Arial' font-weight='800'>${title}</text><text x='56' y='268' fill='%23${fg}' font-size='24' font-family='Microsoft YaHei, Arial'>${encodeURIComponent(category)}</text></svg>`
+}
+
+function placeSummary(place) {
+  const category = placeCategory(place)
+  const address = compactAddress(place)
+  const score = formatScore(placeRating(place))
+  if (category.includes('学校')) {
+    return `${place.name} 是 ${travelQuery.city} 适合校园参观、建筑打卡和学术氛围体验的目的地，位置在 ${address}，综合评价 ${score}。`
+  }
+  if (category.includes('博物馆')) {
+    return `${place.name} 适合展览参观、文化学习和亲子游览，位置在 ${address}，综合评价 ${score}。`
+  }
+  if (category.includes('自然')) {
+    return `${place.name} 适合散步、拍照和放松游览，位置在 ${address}，综合评价 ${score}。`
+  }
+  return `${place.name} 是当前城市推荐旅游目的地，适合打卡、游览和路线规划，位置在 ${address}，综合评价 ${score}。`
+}
+
+function foodText(food) {
+  return `${food.name || ''} ${food.type || ''} ${food.address || ''} ${food.businessArea || ''} ${food.district || ''}`
+}
+
+function foodCuisineOf(food) {
+  const text = foodText(food)
+  if (/火锅|串串|麻辣烫|冒菜/.test(text)) return '火锅川味'
+  if (/川菜|麻辣|水煮|鱼香/.test(text)) return '川菜'
+  if (/粤菜|广式|烧腊|茶餐厅|早茶/.test(text)) return '粤菜'
+  if (/湘菜|剁椒|小炒/.test(text)) return '湘菜'
+  if (/鲁菜|山东|饺子|面馆|拉面|牛肉面/.test(text)) return '面食简餐'
+  if (/日料|寿司|拉面|居酒屋/.test(text)) return '日料'
+  if (/韩餐|烤肉|部队锅|炸鸡/.test(text)) return '韩餐'
+  if (/西餐|披萨|牛排|汉堡|咖啡/.test(text)) return '西餐咖啡'
+  if (/奶茶|甜品|蛋糕|面包|烘焙/.test(text)) return '甜品饮品'
+  if (/食堂|窗口|档口|餐厅|快餐/.test(text)) return '食堂快餐'
+  return '本地美食'
+}
+
+function foodRating(food) {
+  const realRating = Number(food.userRating || food.rating || 0)
+  if (realRating > 0) return Math.max(3.0, Math.min(5, Number(realRating.toFixed(1))))
+  const value = 3.1 + (stableNumber(food, 71) % 19) / 10
+  return Math.min(4.9, Number(value.toFixed(1)))
+}
+
+function foodPopularity(food) {
+  const text = foodText(food)
+  let base = 30 + (stableNumber(food, 83) % 54)
+  if (food.photos?.length) base += 5
+  if (food.rating) base += Math.round((Number(food.rating) - 3.5) * 6)
+  if (/老字号|网红|必吃|排队|热门|火锅|烤肉|咖啡|奶茶/.test(text)) base += 10
+  if (food.cost) base += Number(food.cost) > 120 ? 2 : 6
+  return Math.max(20, Math.min(98, Math.round(base)))
+}
+
+function foodDistance(food) {
+  if (!selectedPlace.value || food.lat == null || food.lon == null) return 999999
+  return distanceMeters(selectedPlace.value.lat, selectedPlace.value.lon, food.lat, food.lon)
+}
+
+function distanceMeters(lat1, lon1, lat2, lon2) {
+  const earthRadius = 6371000
+  const toRad = (value) => (Number(value) * Math.PI) / 180
+  const dLat = toRad(lat2 - lat1)
+  const dLon = toRad(lon2 - lon1)
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) * Math.sin(dLon / 2)
+  return earthRadius * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))
+}
+
+function foodDistanceText(food) {
+  const distance = foodDistance(food)
+  if (!Number.isFinite(distance) || distance > 99999) return '未知'
+  return distance >= 1000 ? `${(distance / 1000).toFixed(1)}km` : `${Math.round(distance)}m`
+}
+
+function filterFoods(list) {
+  const query = normalizeText(foodQuery.value.trim())
+  return list.filter((food) => {
+    const cuisine = foodCuisineOf(food)
+    const cuisineMatch = !foodCuisine.value || cuisine === foodCuisine.value
+    if (!cuisineMatch) return false
+    if (!query) return true
+    return fuzzyFoodScore(food, query) > 0
+  })
+}
+
+function fuzzyFoodScore(food, query) {
+  const haystack = normalizeText(`${food.name || ''} ${foodCuisineOf(food)} ${food.type || ''} ${food.address || ''} ${food.businessArea || ''}`)
+  const tokens = query.split(/\s+|、|，|,|和|与/).filter(Boolean)
+  if (!tokens.length) return 1
+  let score = 0
+  for (const token of tokens) {
+    if (haystack.includes(token)) {
+      score += token.length * 8
+      continue
+    }
+    let cursor = 0
+    let matched = 0
+    for (const char of token) {
+      const index = haystack.indexOf(char, cursor)
+      if (index >= 0) {
+        matched++
+        cursor = index + 1
+      }
+    }
+    if (matched >= Math.ceil(token.length * 0.6)) {
+      score += matched * 3
+    }
+  }
+  return score
+}
+
+function foodMatchHint(food) {
+  const parts = [food.name, foodCuisineOf(food), food.businessArea, food.address].filter(Boolean)
+  return parts.slice(0, 3).join(' / ')
+}
+
+function foodScore(food) {
+  const rating = foodRating(food) * 20
+  const popularity = foodPopularity(food)
+  const distanceScore = Math.max(0, 100 - foodDistance(food) / 30)
+  const fuzzy = foodQuery.value.trim() ? fuzzyFoodScore(food, normalizeText(foodQuery.value.trim())) : 0
+  if (foodOrderBy.value === 'popularity') return popularity * 10000 + rating * 10 + distanceScore + fuzzy
+  if (foodOrderBy.value === 'distance') return distanceScore * 10000 + rating * 10 + popularity + fuzzy
+  return rating * 10000 + popularity * 10 + distanceScore + fuzzy
+}
+
+function applyFoodRecommendation() {
+  rankedFoods.value = topKPlaces(filterFoods(foods.value), 10, foodScore)
 }
 
 function guessDiaryCity(diary) {
@@ -1076,15 +1463,29 @@ async function bootstrap() {
 async function loadScenicPlaces() {
   loading.value = true
   route.value = null
+  travelView.value = 'list'
+  const nextQuery = {
+    city: city.value.trim() || '北京',
+    keyword: keyword.value.trim() || '热门景点',
+    interest: travelInterest.value.trim(),
+    category: travelCategory.value,
+    orderBy: travelOrderBy.value
+  }
   try {
-    scenicPlaces.value = await api.amapScenic(keyword.value, city.value, 15)
-    selectedPlace.value = scenicPlaces.value[0] || null
-    originId.value = scenicPlaces.value[0]?.id || ''
-    destinationId.value = scenicPlaces.value[1]?.id || ''
+    const places = await loadTravelRecommendationPool(nextQuery)
+    const nextPlaces = dedupePlaces(places)
+    const nextRanking = topKPlaces(nextPlaces, 10, (place) => travelScore(place, nextQuery))
+    Object.assign(travelQuery, nextQuery)
+    scenicPlaces.value = nextPlaces
+    rankedTravelList.value = nextRanking
+    selectedRecommendation.value = nextRanking[0] || nextPlaces[0] || null
+    selectedPlace.value = selectedRecommendation.value
+    originId.value = ''
+    destinationId.value = selectedRecommendation.value?.id || ''
     foods.value = []
+    rankedFoods.value = []
     if (selectedPlace.value) {
-      await loadFoods()
-      flash(`已加载 ${scenicPlaces.value.length} 个真实地点`)
+      flash(`已生成 ${travelQuery.city} 推荐榜，候选地点 ${scenicPlaces.value.length} 个`)
     } else {
       flash('没有找到相关地点，请换一个关键词')
     }
@@ -1094,6 +1495,47 @@ async function loadScenicPlaces() {
   } finally {
     loading.value = false
   }
+}
+
+async function loadTravelRecommendationPool(query) {
+  const baseKeyword = query.keyword || '热门景点'
+  const tasks = []
+  if (query.category !== 'school') {
+    tasks.push(api.amapScenic(baseKeyword, query.city, 25))
+  }
+  if (!query.category || query.category === 'school') {
+    tasks.push(api.amapPlaces('大学 高校 学校', query.city, '', 25))
+  }
+  if (query.category === 'museum') {
+    tasks.push(api.amapPlaces('博物馆 展览馆 科技馆', query.city, '', 25))
+  }
+  if (query.category === 'nature') {
+    tasks.push(api.amapPlaces('公园 风景区 自然景区', query.city, '', 25))
+  }
+  if (query.interest) {
+    tasks.push(api.amapPlaces(query.interest, query.city, '', 20))
+  }
+  const settled = await Promise.allSettled(tasks)
+  return settled.flatMap((result) => (result.status === 'fulfilled' ? result.value : []))
+}
+
+function dedupePlaces(places) {
+  const map = new Map()
+  places.forEach((place) => {
+    if (!place?.id && !place?.name) return
+    const key = place.id || `${place.name}-${place.lon}-${place.lat}`
+    if (!map.has(key)) {
+      map.set(key, place)
+    } else {
+      const current = map.get(key)
+      map.set(key, {
+        ...current,
+        ...place,
+        photos: current.photos?.length ? current.photos : place.photos
+      })
+    }
+  })
+  return [...map.values()]
 }
 
 async function searchDiaryLinkedPlaces(diary) {
@@ -1126,10 +1568,27 @@ async function searchDiaryLinkedPlaces(diary) {
 
 async function selectPlace(place) {
   selectedPlace.value = place
+  selectedRecommendation.value = place
   if (scenicPlaces.value.some((item) => item.id === place.id)) {
     if (!originId.value) originId.value = place.id
   }
   await loadFoods()
+}
+
+async function openTravelDetail(place) {
+  travelView.value = 'detail'
+  selectedRecommendation.value = place
+  selectedPlace.value = place
+  destinationId.value = place.id
+  route.value = null
+  foods.value = []
+  rankedFoods.value = []
+  await loadFoods()
+}
+
+function backToTravelList() {
+  travelView.value = 'list'
+  route.value = null
 }
 
 function setRoutePoint(type, place) {
@@ -1139,13 +1598,16 @@ function setRoutePoint(type, place) {
     destinationId.value = place.id
   }
   selectedPlace.value = place
+  if (scenicPlaces.value.some((item) => item.id === place.id)) {
+    selectedRecommendation.value = place
+  }
   route.value = null
   flash(`已将 ${place.name} 设为${type === 'origin' ? '起点' : '终点'}`)
 }
 
 async function enterInternalNavigation(place) {
   selectedPlace.value = place
-  resetInternalResolveForm()
+  resetInternalResolveForm(place)
   currentSection.value = 'internal'
   await resolveInternalSite()
 }
@@ -1168,7 +1630,7 @@ async function resolveInternalSite() {
     })
     await loadInternalMap()
     if (internalSite.value.status === 'ready') {
-      flash(`校区内部地图已加载：${internalSite.value.name}`)
+      flash(`内部地图已加载：${internalResolveForm.name}`)
     } else {
       flash('校区内部地图暂不可导航，请查看数据状态')
     }
@@ -1180,8 +1642,15 @@ async function resolveInternalSite() {
   }
 }
 
-function resetInternalResolveForm() {
-  internalResolveForm.name = '北京邮电大学沙河校区'
+function resetInternalResolveForm(place = null) {
+  if (place?.lat && place?.lon) {
+    internalResolveForm.name = `${place.name}内部导航`
+    internalResolveForm.city = '北京'
+    internalResolveForm.lat = 40.158009
+    internalResolveForm.lon = 116.290663
+    return
+  }
+  internalResolveForm.name = '北京邮电大学沙河校区内部导航'
   internalResolveForm.city = '北京'
   internalResolveForm.lat = 40.158009
   internalResolveForm.lon = 116.290663
@@ -1324,7 +1793,8 @@ async function loadFoods() {
   if (!selectedPlace.value) return
   foodLoading.value = true
   try {
-    foods.value = await api.amapFoods('美食', city.value, point(selectedPlace.value), 12)
+    foods.value = await api.amapFoods('美食', selectedPlace.value.cityName || travelQuery.city || city.value, point(selectedPlace.value), 25)
+    applyFoodRecommendation()
   } catch (error) {
     console.error(error)
     flash(apiErrorMessage(error, '美食加载失败'))
@@ -1361,6 +1831,7 @@ async function rateFood(food, score) {
     foods.value = foods.value.map((item) =>
       item.id === food.id ? { ...item, userRating: summary.userRating, userRatingCount: summary.userRatingCount } : item
     )
+    applyFoodRecommendation()
     flash(`已为 ${food.name} 评分 ${score} 分`)
   } catch (error) {
     console.error(error)

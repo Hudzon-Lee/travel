@@ -112,6 +112,12 @@ export const api = {
       body: JSON.stringify(payload)
     }),
   amapConfig: () => request('/amap/config'),
+  amapPlaces: (keywords = '热门景点', city = '北京', types = '', limit = 12) =>
+    request(
+      `/amap/places?keywords=${encodeURIComponent(keywords)}&city=${encodeURIComponent(city)}&types=${encodeURIComponent(
+        types
+      )}&limit=${encodeURIComponent(limit)}`
+    ),
   amapScenic: (keywords = '热门景点', city = '北京', limit = 12) =>
     request(`/amap/scenic?keywords=${encodeURIComponent(keywords)}&city=${encodeURIComponent(city)}&limit=${encodeURIComponent(limit)}`),
   amapFoods: (keywords = '美食', city = '北京', location = '', limit = 12) =>
