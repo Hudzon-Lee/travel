@@ -414,6 +414,165 @@ select:focus {
   cursor: pointer;
 }
 
+.indoor-entry-grid {
+  margin-top: 14px;
+}
+
+.indoor-shell {
+  min-height: 720px;
+  padding: 18px;
+  border-radius: 8px;
+  background:
+    radial-gradient(circle at 20% 16%, rgba(213, 83, 54, 0.14), transparent 28%),
+    linear-gradient(135deg, #eef5ef, #d9e8df);
+  border: 1px solid #cfded5;
+}
+
+.indoor-toolbar {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  align-items: center;
+  margin-bottom: 14px;
+}
+
+.indoor-toolbar div:first-child {
+  display: grid;
+  gap: 3px;
+}
+
+.indoor-toolbar span {
+  color: #5d7167;
+  font-size: 13px;
+}
+
+.floor-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.floor-tabs button {
+  border: 1px solid #cbd8d0;
+  border-radius: 999px;
+  background: #fff;
+  padding: 7px 10px;
+  cursor: pointer;
+}
+
+.floor-tabs button.active {
+  background: #d55336;
+  border-color: #d55336;
+  color: #fff;
+}
+
+.indoor-map {
+  width: 100%;
+  min-height: 560px;
+  border-radius: 10px;
+  background: #f8fbf8;
+  box-shadow: inset 0 0 0 1px rgba(35, 65, 52, 0.08);
+}
+
+.indoor-building {
+  fill: #fffdf8;
+  stroke: #98aa9e;
+  stroke-width: 1.4;
+}
+
+.indoor-corridor {
+  fill: none;
+  stroke: #c9d5cd;
+  stroke-width: 8;
+  stroke-linecap: round;
+}
+
+.indoor-corridor.secondary {
+  stroke-width: 5;
+}
+
+.indoor-route {
+  fill: none;
+  stroke: #d55336;
+  stroke-width: 3.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.indoor-node rect,
+.indoor-node circle {
+  fill: #e7f0eb;
+  stroke: #6f8b7d;
+  stroke-width: 1;
+}
+
+.indoor-node.room rect {
+  fill: #f7ead7;
+  stroke: #b98555;
+}
+
+.indoor-node.elevator circle {
+  fill: #dbe9ff;
+  stroke: #4278bd;
+}
+
+.indoor-node.entrance circle {
+  fill: #ffe0d8;
+  stroke: #d55336;
+}
+
+.indoor-node.route rect,
+.indoor-node.route circle {
+  stroke: #d55336;
+  stroke-width: 2;
+}
+
+.indoor-node text {
+  fill: #23352f;
+  font-size: 4px;
+  pointer-events: none;
+}
+
+.indoor-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 12px;
+  color: #51665c;
+  font-size: 13px;
+}
+
+.indoor-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.indoor-legend i {
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  display: inline-block;
+  background: #f7ead7;
+  border: 1px solid #b98555;
+}
+
+.indoor-legend i.elevator {
+  background: #dbe9ff;
+  border-color: #4278bd;
+}
+
+.indoor-legend i.service {
+  background: #e7f0eb;
+  border-color: #6f8b7d;
+}
+
+.indoor-legend i.route {
+  height: 4px;
+  background: #d55336;
+  border-color: #d55336;
+}
+
 .side-panel,
 .panel {
   padding: 18px;

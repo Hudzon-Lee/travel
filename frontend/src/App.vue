@@ -202,10 +202,33 @@
             · 设施 {{ internalQuality.facilityCount || 0 }} · 来源 {{ internalQuality.source || 'Built-in BUPT Shahe campus graph' }}
             <span v-if="internalQuality.sourceDetail"> · {{ internalQuality.sourceDetail }}</span>
           </div>
+          <div class="search-grid indoor-entry-grid">
+            <label>
+              <span>教学楼室内导航</span>
+              <select v-model="selectedIndoorBuildingId">
+                <option v-for="building in indoorBuildings" :key="building.buildingId" :value="building.buildingId">
+                  {{ building.name }} · {{ building.floorCount }} 层
+                </option>
+              </select>
+            </label>
+            <button class="ghost-btn" :disabled="!selectedIndoorBuildingId || indoorLoading" @click="enterIndoorNavigation">
+              {{ indoorMode ? '刷新室内地图' : '进入室内导航' }}
+            </button>
+            <button v-if="indoorMode" class="ghost-btn" @click="exitIndoorNavigation">返回校区地图</button>
+          </div>
         </div>
 
         <section class="workspace">
+          <IndoorMapPanel
+            v-if="indoorMode"
+            class="map-area"
+            :building="indoorMap.building"
+            :floors="indoorMap.floors || []"
+            :nodes="indoorMap.nodes || []"
+            :route="indoorRoute"
+          />
           <InternalAmapPanel
+            v-else
             class="map-area"
             :config="amapConfig"
             :nodes="internalMap.nodes || []"
@@ -220,13 +243,13 @@
           <aside class="side-panel">
             <div class="panel-header">
               <div>
-                <p>Route</p>
-                <h3>内部路线规划</h3>
+                <p>{{ indoorMode ? 'Indoor' : 'Route' }}</p>
+                <h3>{{ indoorMode ? '室内路线规划' : '内部路线规划' }}</h3>
               </div>
-              <span>{{ internalNamedNodes.length }} 个可选点</span>
+              <span>{{ indoorMode ? `${indoorNamedNodes.length} 个室内点` : `${internalNamedNodes.length} 个可选点` }}</span>
             </div>
 
-            <div class="form-grid single-column">
+            <div v-if="!indoorMode" class="form-grid single-column">
               <label>
                 <span>起点</span>
                 <select v-model="internalRouteForm.startNodeId">
@@ -285,13 +308,45 @@
               </button>
             </div>
 
-            <div class="panel-header compact-top">
+            <div v-else class="form-grid single-column">
+              <label>
+                <span>室内起点</span>
+                <select v-model="indoorRouteForm.startNodeId">
+                  <option v-for="node in indoorNamedNodes" :key="`in-start-${node.id}`" :value="node.id">
+                    {{ node.floor }}F · {{ node.name }}
+                  </option>
+                </select>
+              </label>
+              <label>
+                <span>室内终点</span>
+                <select v-model="indoorRouteForm.targetNodeId">
+                  <option v-for="node in indoorNamedNodes" :key="`in-target-${node.id}`" :value="node.id">
+                    {{ node.floor }}F · {{ node.name }}
+                  </option>
+                </select>
+              </label>
+              <label>
+                <span>策略</span>
+                <select v-model="indoorRouteForm.strategy">
+                  <option value="time">最短时间</option>
+                  <option value="distance">最短距离</option>
+                </select>
+              </label>
+              <button class="primary-btn full" :disabled="!canPlanIndoorRoute || indoorRouting" @click="planIndoorRoute">
+                {{ indoorRouting ? '规划中' : '规划室内路线' }}
+              </button>
+              <div class="notice">
+                支持大门到电梯、楼层间电梯导航，以及同楼层走廊到房间导航。
+              </div>
+            </div>
+
+            <div v-if="!indoorMode" class="panel-header compact-top">
               <div>
                 <p>Nearby</p>
                 <h3>附近设施</h3>
               </div>
             </div>
-            <div class="form-grid single-column">
+            <div v-if="!indoorMode" class="form-grid single-column">
               <label>
                 <span>设施类别</span>
                 <select v-model="internalFacilityCategory">
@@ -315,10 +370,17 @@
               <strong>{{ formatDistance(internalRoute.totalDistance) }}</strong>
               <span>预计 {{ Number(internalRoute.totalMinutes || 0).toFixed(1) }} 分钟</span>
             </div>
+            <div v-if="indoorRoute" class="route-summary">
+              <strong>{{ formatDistance(indoorRoute.totalDistance) }}</strong>
+              <span>预计 {{ Number(indoorRoute.totalMinutes || 0).toFixed(1) }} 分钟</span>
+            </div>
             <ol v-if="internalRoute?.instructions?.length" class="instruction-list">
               <li v-for="step in internalRoute.instructions" :key="step">{{ step }}</li>
             </ol>
-            <div v-else class="empty-state">构建内部地图后选择起点和目标点进行规划。</div>
+            <ol v-else-if="indoorRoute?.instructions?.length" class="instruction-list">
+              <li v-for="step in indoorRoute.instructions" :key="step">{{ step }}</li>
+            </ol>
+            <div v-else class="empty-state">构建地图后选择起点和目标点进行规划。</div>
           </article>
           <article class="panel">
             <div class="panel-header">
@@ -697,6 +759,7 @@ import AmapPanel from './components/AmapPanel.vue'
 import DiaryCard from './components/DiaryCard.vue'
 import DiaryDetailModal from './components/DiaryDetailModal.vue'
 import InternalAmapPanel from './components/InternalAmapPanel.vue'
+import IndoorMapPanel from './components/IndoorMapPanel.vue'
 import { api } from './services/api'
 
 const navItems = [
@@ -730,6 +793,13 @@ const internalMap = ref({})
 const internalRoute = ref(null)
 const internalNearby = ref([])
 const internalFacilityCategory = ref('')
+const indoorMode = ref(false)
+const indoorLoading = ref(false)
+const indoorRouting = ref(false)
+const indoorBuildings = ref([])
+const selectedIndoorBuildingId = ref('')
+const indoorMap = ref({})
+const indoorRoute = ref(null)
 
 const internalResolveForm = reactive({
   name: '北京邮电大学沙河校区',
@@ -747,6 +817,12 @@ const internalRouteForm = reactive({
   mode: 'walking',
   algorithm: 'astar',
   returnToStart: false
+})
+
+const indoorRouteForm = reactive({
+  startNodeId: '',
+  targetNodeId: '',
+  strategy: 'time'
 })
 
 const diaryQuery = ref('')
@@ -862,6 +938,13 @@ const internalFacilityCategories = computed(() =>
   [...new Set((internalMap.value.facilities || []).map((facility) => facility.category).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'zh-CN'))
 )
 const canPlanInternalRoute = computed(() => internalSite.value?.canNavigate && internalRouteForm.startNodeId && internalRouteForm.targetNodeId)
+const indoorNamedNodes = computed(() => {
+  const nodes = indoorMap.value.nodes || []
+  return nodes
+    .filter((node) => node.type !== 'corridor')
+    .sort((a, b) => a.floor - b.floor || compareInternalNodeName(a.name, b.name))
+})
+const canPlanIndoorRoute = computed(() => indoorMode.value && indoorRouteForm.startNodeId && indoorRouteForm.targetNodeId)
 
 function loadStoredUser() {
   try {
@@ -987,7 +1070,7 @@ function syncCurrentUserForms() {
 async function bootstrap() {
   amapConfig.value = await api.amapConfig()
   syncCurrentUserForms()
-  await Promise.all([loadScenicPlaces(), loadDiaryList()])
+  await Promise.all([loadScenicPlaces(), loadDiaryList(), loadIndoorBuildings()])
 }
 
 async function loadScenicPlaces() {
@@ -1114,6 +1197,63 @@ async function loadInternalMap() {
   internalRouteForm.targetNodeId = nodeIds.has(internalRouteForm.targetNodeId) ? internalRouteForm.targetNodeId : secondNamed?.id || ''
   internalRouteForm.viaNodeIds = internalRouteForm.viaNodeIds.filter((id) => nodeIds.has(id))
   internalRouteForm.viaNodeId = ''
+}
+
+async function loadIndoorBuildings() {
+  try {
+    indoorBuildings.value = await api.indoorBuildings()
+    selectedIndoorBuildingId.value = indoorBuildings.value[0]?.buildingId || ''
+  } catch (error) {
+    console.error(error)
+  }
+}
+
+async function enterIndoorNavigation() {
+  if (!selectedIndoorBuildingId.value) return
+  indoorLoading.value = true
+  indoorMode.value = true
+  indoorRoute.value = null
+  internalRoute.value = null
+  try {
+    indoorMap.value = await api.indoorMap(selectedIndoorBuildingId.value)
+    const entrance = indoorNamedNodes.value.find((node) => node.type === 'entrance')
+    const elevator = indoorNamedNodes.value.find((node) => node.type === 'elevator' && node.floor === 1)
+    const targetRoom = indoorNamedNodes.value.find((node) => node.name.includes('301')) || indoorNamedNodes.value.find((node) => node.type === 'room')
+    indoorRouteForm.startNodeId = entrance?.id || indoorNamedNodes.value[0]?.id || ''
+    indoorRouteForm.targetNodeId = targetRoom?.id || elevator?.id || indoorNamedNodes.value[1]?.id || ''
+    flash(`已进入 ${indoorMap.value.building?.name || '教学楼'} 室内导航`)
+  } catch (error) {
+    console.error(error)
+    flash(apiErrorMessage(error, '室内地图加载失败'))
+  } finally {
+    indoorLoading.value = false
+  }
+}
+
+function exitIndoorNavigation() {
+  indoorMode.value = false
+  indoorRoute.value = null
+}
+
+async function planIndoorRoute() {
+  if (!canPlanIndoorRoute.value) {
+    flash('请选择室内起点和终点')
+    return
+  }
+  indoorRouting.value = true
+  try {
+    indoorRoute.value = await api.indoorRoute(selectedIndoorBuildingId.value, {
+      startNodeId: indoorRouteForm.startNodeId,
+      targetNodeId: indoorRouteForm.targetNodeId,
+      strategy: indoorRouteForm.strategy
+    })
+    flash('室内路线已规划')
+  } catch (error) {
+    console.error(error)
+    flash(apiErrorMessage(error, '室内路线规划失败'))
+  } finally {
+    indoorRouting.value = false
+  }
 }
 
 function addInternalViaNode() {

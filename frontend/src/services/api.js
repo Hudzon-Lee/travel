@@ -143,5 +143,12 @@ export const api = {
       `/internal/sites/${encodeURIComponent(siteId)}/nearby?startNodeId=${encodeURIComponent(startNodeId)}&category=${encodeURIComponent(
         category
       )}&keyword=${encodeURIComponent(keyword)}&limit=${encodeURIComponent(limit)}`
-    )
+    ),
+  indoorBuildings: () => request('/internal/indoor/buildings'),
+  indoorMap: (buildingId) => request(`/internal/indoor/buildings/${encodeURIComponent(buildingId)}/map`),
+  indoorRoute: (buildingId, payload) =>
+    request(`/internal/indoor/buildings/${encodeURIComponent(buildingId)}/route`, {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    })
 }

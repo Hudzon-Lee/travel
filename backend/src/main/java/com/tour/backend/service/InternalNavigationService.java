@@ -8,6 +8,7 @@ import com.tour.backend.model.Facility;
 import com.tour.backend.model.GeoPoint;
 import com.tour.backend.model.GraphNode;
 import com.tour.backend.model.InternalRouteRequest;
+import com.tour.backend.model.IndoorRouteRequest;
 import com.tour.backend.model.InternalSiteResolveRequest;
 import com.tour.backend.model.RoutePlanResponse;
 import com.tour.backend.model.RouteSegment;
@@ -37,6 +38,22 @@ public class InternalNavigationService {
     private static final double BUPT_SHAHE_LAT = 40.158009;
     private static final double BUPT_SHAHE_LON = 116.290663;
     private static final Bounds BUPT_SHAHE_BOUNDS = new Bounds(40.1542, 40.1610, 116.2872, 116.2964);
+    private static final List<IndoorBuildingOption> INDOOR_BUILDING_OPTIONS = List.of(
+            new IndoorBuildingOption("s1-info-building", "S1信息楼"),
+            new IndoorBuildingOption("s2-lab-building", "S2实验楼"),
+            new IndoorBuildingOption("s3-lab-building", "S3实验楼"),
+            new IndoorBuildingOption("s4-research-building", "S4科研楼"),
+            new IndoorBuildingOption("a-teaching-building", "A区综合教学楼"),
+            new IndoorBuildingOption("b-teaching-building", "B区综合教学楼"),
+            new IndoorBuildingOption("c-teaching-building", "C区综合教学楼"),
+            new IndoorBuildingOption("network-security-building", "网络空间安全学院楼"),
+            new IndoorBuildingOption("ai-college-building", "人工智能学院楼"),
+            new IndoorBuildingOption("modern-post-building", "现代邮政学院楼"),
+            new IndoorBuildingOption("digital-media-building", "数字媒体学院楼"),
+            new IndoorBuildingOption("science-building", "理学院楼"),
+            new IndoorBuildingOption("humanities-building", "人文学院楼"),
+            new IndoorBuildingOption("international-college-building", "国际学院楼")
+    );
 
     private final RestClient restClient;
     private final ObjectMapper objectMapper;
@@ -516,6 +533,48 @@ public class InternalNavigationService {
                 .toList();
     }
 
+    public List<Map<String, Object>> indoorBuildings() {
+        IndoorBuildingData template = buildIndoorBuildingTemplate(INDOOR_BUILDING_OPTIONS.get(0));
+        return INDOOR_BUILDING_OPTIONS.stream()
+                .map(building -> Map.<String, Object>of(
+                        "buildingId", building.buildingId(),
+                        "name", building.name(),
+                        "floorCount", template.floors().size(),
+                        "template", true,
+                        "description", "模拟教学楼室内结构模板，包含大门、电梯、楼层走廊、教室、办公室与公共设施"
+                ))
+                .toList();
+    }
+
+    public Map<String, Object> indoorMap(String buildingId) {
+        IndoorBuildingData building = requireIndoorBuilding(buildingId);
+        return Map.of(
+                "building", Map.of(
+                        "buildingId", building.buildingId(),
+                        "name", building.name(),
+                        "description", building.description()
+                ),
+                "floors", building.floors(),
+                "nodes", building.nodes().values(),
+                "edges", building.edges(),
+                "facilities", building.facilities()
+        );
+    }
+
+    public Map<String, Object> indoorRoute(String buildingId, IndoorRouteRequest request) {
+        IndoorBuildingData building = requireIndoorBuilding(buildingId);
+        IndoorPathResult result = shortestIndoorPath(building, request.startNodeId(), request.targetNodeId(), defaultValue(request.strategy(), "time"));
+        return Map.of(
+                "buildingId", building.buildingId(),
+                "strategy", defaultValue(request.strategy(), "time"),
+                "totalDistance", result.totalDistance(),
+                "totalMinutes", result.totalMinutes(),
+                "path", result.nodes(),
+                "segments", result.segments(),
+                "instructions", buildIndoorInstructions(result.nodes(), result.segments())
+        );
+    }
+
     private List<AmapCampusPoi> fetchAmapPois(String keyword) {
         try {
             URI uri = UriComponentsBuilder.fromUriString(amapBaseUrl + "/place/text")
@@ -551,6 +610,210 @@ public class InternalNavigationService {
         } catch (Exception ignored) {
             return List.of();
         }
+    }
+
+    private IndoorBuildingData requireIndoorBuilding(String buildingId) {
+        for (IndoorBuildingOption option : INDOOR_BUILDING_OPTIONS) {
+            if (option.buildingId().equals(buildingId)) {
+                return buildIndoorBuildingTemplate(option);
+            }
+        }
+        throw new IllegalArgumentException("暂未配置该教学楼室内模板: " + buildingId);
+    }
+
+    private IndoorBuildingData buildIndoorBuildingTemplate(IndoorBuildingOption building) {
+        Map<String, IndoorNode> nodes = new LinkedHashMap<>();
+        List<IndoorEdge> edges = new ArrayList<>();
+        List<Map<String, Object>> floors = new ArrayList<>();
+        List<Map<String, Object>> facilities = new ArrayList<>();
+
+        for (int floor = 1; floor <= 5; floor++) {
+            floors.add(Map.of(
+                    "floor", floor,
+                    "name", floor + "F",
+                    "summary", switch (floor) {
+                        case 1 -> "入口大厅、值班室、报告厅、公共服务";
+                        case 2 -> "公共教室、研讨室、教师办公室";
+                        case 3 -> "计算机实验室、网络实验室、设备间";
+                        case 4 -> "学院办公室、会议室、开放工位";
+                        default -> "创新实验室、屋顶活动室、资料室";
+                    }
+            ));
+            addIndoorNode(nodes, facilities, floor, "L", "大厅/电梯前厅", "lobby", 80, 58);
+            addIndoorNode(nodes, facilities, floor, "E", "电梯", "elevator", 104, 58);
+            addIndoorNode(nodes, facilities, floor, "S", "楼梯间", "stairs", 126, 58);
+            addIndoorNode(nodes, facilities, floor, "W", "西侧走廊", "corridor", 46, 58);
+            addIndoorNode(nodes, facilities, floor, "C", "中部走廊", "corridor", 86, 58);
+            addIndoorNode(nodes, facilities, floor, "R", "东侧走廊", "corridor", 146, 58);
+            addIndoorNode(nodes, facilities, floor, "T", "卫生间", "toilet", 146, 26);
+            addIndoorNode(nodes, facilities, floor, "D", "饮水点", "water", 86, 26);
+            addIndoorRoom(nodes, facilities, floor, "01", roomName(floor, 1), 34, 22);
+            addIndoorRoom(nodes, facilities, floor, "02", roomName(floor, 2), 62, 22);
+            addIndoorRoom(nodes, facilities, floor, "03", roomName(floor, 3), 112, 22);
+            addIndoorRoom(nodes, facilities, floor, "04", roomName(floor, 4), 158, 22);
+            addIndoorRoom(nodes, facilities, floor, "05", roomName(floor, 5), 34, 94);
+            addIndoorRoom(nodes, facilities, floor, "06", roomName(floor, 6), 68, 94);
+            addIndoorRoom(nodes, facilities, floor, "07", roomName(floor, 7), 116, 94);
+            addIndoorRoom(nodes, facilities, floor, "08", roomName(floor, 8), 158, 94);
+
+            connectIndoor(edges, floorId(floor, "L"), floorId(floor, "E"), "lobby", 8);
+            connectIndoor(edges, floorId(floor, "E"), floorId(floor, "S"), "lobby", 8);
+            connectIndoor(edges, floorId(floor, "W"), floorId(floor, "C"), "corridor", 14);
+            connectIndoor(edges, floorId(floor, "C"), floorId(floor, "R"), "corridor", 18);
+            connectIndoor(edges, floorId(floor, "L"), floorId(floor, "C"), "corridor", 7);
+            connectIndoor(edges, floorId(floor, "C"), floorId(floor, "D"), "corridor", 8);
+            connectIndoor(edges, floorId(floor, "R"), floorId(floor, "T"), "corridor", 9);
+            connectIndoor(edges, floorId(floor, "W"), floorId(floor, "01"), "corridor", 7);
+            connectIndoor(edges, floorId(floor, "W"), floorId(floor, "02"), "corridor", 8);
+            connectIndoor(edges, floorId(floor, "C"), floorId(floor, "03"), "corridor", 8);
+            connectIndoor(edges, floorId(floor, "R"), floorId(floor, "04"), "corridor", 7);
+            connectIndoor(edges, floorId(floor, "W"), floorId(floor, "05"), "corridor", 8);
+            connectIndoor(edges, floorId(floor, "C"), floorId(floor, "06"), "corridor", 8);
+            connectIndoor(edges, floorId(floor, "C"), floorId(floor, "07"), "corridor", 9);
+            connectIndoor(edges, floorId(floor, "R"), floorId(floor, "08"), "corridor", 8);
+        }
+
+        addIndoorNode(nodes, facilities, 1, "G", "教学楼大门", "entrance", 80, 112);
+        connectIndoor(edges, floorId(1, "G"), floorId(1, "L"), "entrance", 12);
+        for (int floor = 1; floor < 5; floor++) {
+            connectIndoor(edges, floorId(floor, "E"), floorId(floor + 1, "E"), "elevator", 18);
+            connectIndoor(edges, floorId(floor, "S"), floorId(floor + 1, "S"), "stairs", 24);
+        }
+
+        return new IndoorBuildingData(
+                building.buildingId(),
+                building.name(),
+                "模拟一栋教学楼室内导航模板：支持大门到电梯、楼层间电梯、楼层内到房间",
+                floors,
+                nodes,
+                edges,
+                facilities
+        );
+    }
+
+    private String roomName(int floor, int index) {
+        return switch (floor) {
+            case 1 -> List.of("值班室", "报告厅", "公共服务中心", "消防控制室", "门厅休息区", "展示厅", "物业办公室", "无障碍卫生间").get(index - 1);
+            case 2 -> List.of("201公共教室", "202公共教室", "203研讨室", "204教师办公室", "205自习室", "206课程答疑室", "207小会议室", "208打印室").get(index - 1);
+            case 3 -> List.of("301计算机实验室", "302网络实验室", "303通信实验室", "304设备间", "305开放实验室", "306服务器机房", "307准备室", "308助教办公室").get(index - 1);
+            case 4 -> List.of("401学院办公室", "402行政办公室", "403大会议室", "404档案室", "405开放工位", "406导师办公室", "407讨论间", "408资料室").get(index - 1);
+            default -> List.of("501创新实验室", "502竞赛训练室", "503项目工作室", "504屋顶活动室", "505创客空间", "506路演室", "507储物间", "508休息室").get(index - 1);
+        };
+    }
+
+    private String floorId(int floor, String suffix) {
+        return "F" + floor + "_" + suffix;
+    }
+
+    private void addIndoorRoom(Map<String, IndoorNode> nodes, List<Map<String, Object>> facilities, int floor, String suffix, String name, double x, double y) {
+        addIndoorNode(nodes, facilities, floor, suffix, name, "room", x, y);
+    }
+
+    private void addIndoorNode(Map<String, IndoorNode> nodes, List<Map<String, Object>> facilities, int floor, String suffix, String name, String type, double x, double y) {
+        String id = floorId(floor, suffix);
+        IndoorNode node = new IndoorNode(id, name, floor, type, x, y);
+        nodes.put(id, node);
+        if (!"corridor".equals(type)) {
+            facilities.add(Map.of("id", id, "name", name, "floor", floor, "type", type));
+        }
+    }
+
+    private void connectIndoor(List<IndoorEdge> edges, String from, String to, String type, double distance) {
+        double speed = switch (type) {
+            case "elevator" -> 90.0;
+            case "stairs" -> 30.0;
+            default -> 72.0;
+        };
+        edges.add(new IndoorEdge(from, to, distance, type, speed));
+        edges.add(new IndoorEdge(to, from, distance, type, speed));
+    }
+
+    private IndoorPathResult shortestIndoorPath(IndoorBuildingData building, String start, String end, String strategy) {
+        Map<String, Double> cost = new HashMap<>();
+        Map<String, String> parent = new HashMap<>();
+        Map<String, IndoorEdge> parentEdge = new HashMap<>();
+        PriorityQueue<NodeScore> queue = new PriorityQueue<>(Comparator.comparingDouble(NodeScore::score));
+        cost.put(start, 0.0);
+        queue.offer(new NodeScore(start, 0));
+        Map<String, List<IndoorEdge>> adjacency = indoorAdjacency(building.edges());
+        while (!queue.isEmpty()) {
+            NodeScore current = queue.poll();
+            if (current.score() > cost.getOrDefault(current.nodeId(), Double.MAX_VALUE)) {
+                continue;
+            }
+            if (current.nodeId().equals(end)) {
+                break;
+            }
+            for (IndoorEdge edge : adjacency.getOrDefault(current.nodeId(), List.of())) {
+                double next = cost.get(current.nodeId()) + indoorWeight(edge, strategy);
+                if (next < cost.getOrDefault(edge.to(), Double.MAX_VALUE)) {
+                    cost.put(edge.to(), next);
+                    parent.put(edge.to(), current.nodeId());
+                    parentEdge.put(edge.to(), edge);
+                    queue.offer(new NodeScore(edge.to(), next));
+                }
+            }
+        }
+        if (!cost.containsKey(end)) {
+            throw new IllegalArgumentException("室内起终点不连通");
+        }
+        List<String> ids = new ArrayList<>();
+        String current = end;
+        while (current != null) {
+            ids.add(current);
+            current = parent.get(current);
+        }
+        java.util.Collections.reverse(ids);
+        List<IndoorNode> path = ids.stream().map(building.nodes()::get).toList();
+        List<IndoorEdge> segments = new ArrayList<>();
+        double distance = 0;
+        double minutes = 0;
+        for (int i = 1; i < ids.size(); i++) {
+            IndoorEdge edge = parentEdge.get(ids.get(i));
+            if (edge != null) {
+                segments.add(edge);
+                distance += edge.distance();
+                minutes += indoorMinutes(edge);
+            }
+        }
+        return new IndoorPathResult(path, segments, distance, minutes);
+    }
+
+    private Map<String, List<IndoorEdge>> indoorAdjacency(List<IndoorEdge> edges) {
+        Map<String, List<IndoorEdge>> adjacency = new HashMap<>();
+        for (IndoorEdge edge : edges) {
+            adjacency.computeIfAbsent(edge.from(), ignored -> new ArrayList<>()).add(edge);
+        }
+        return adjacency;
+    }
+
+    private double indoorWeight(IndoorEdge edge, String strategy) {
+        return "distance".equalsIgnoreCase(strategy) ? edge.distance() : indoorMinutes(edge);
+    }
+
+    private double indoorMinutes(IndoorEdge edge) {
+        return edge.distance() / Math.max(edge.speedMetersPerMinute(), 0.1);
+    }
+
+    private List<String> buildIndoorInstructions(List<IndoorNode> nodes, List<IndoorEdge> segments) {
+        if (nodes.isEmpty()) {
+            return List.of();
+        }
+        List<String> instructions = new ArrayList<>();
+        instructions.add("从 " + nodes.get(0).name() + " 出发");
+        for (int i = 0; i < segments.size(); i++) {
+            IndoorEdge edge = segments.get(i);
+            IndoorNode target = nodes.get(i + 1);
+            if ("elevator".equals(edge.type())) {
+                instructions.add("乘电梯到 " + target.floor() + "F，抵达 " + target.name());
+            } else if ("stairs".equals(edge.type())) {
+                instructions.add("走楼梯到 " + target.floor() + "F，抵达 " + target.name());
+            } else {
+                instructions.add("沿室内通道前进 " + Math.round(edge.distance()) + " 米，到达 " + target.name());
+            }
+        }
+        instructions.add("已到达 " + nodes.get(nodes.size() - 1).name());
+        return instructions;
     }
 
     private boolean isBuptCampusPoi(AmapCampusPoi poi) {
@@ -1335,6 +1598,34 @@ public class InternalNavigationService {
     }
 
     private record VisitSearch(double cost, List<String> order) {
+    }
+
+    private record IndoorBuildingData(
+            String buildingId,
+            String name,
+            String description,
+            List<Map<String, Object>> floors,
+            Map<String, IndoorNode> nodes,
+            List<IndoorEdge> edges,
+            List<Map<String, Object>> facilities
+    ) {
+    }
+
+    private record IndoorBuildingOption(String buildingId, String name) {
+    }
+
+    private record IndoorNode(String id, String name, int floor, String type, double x, double y) {
+    }
+
+    private record IndoorEdge(String from, String to, double distance, String type, double speedMetersPerMinute) {
+    }
+
+    private record IndoorPathResult(
+            List<IndoorNode> nodes,
+            List<IndoorEdge> segments,
+            double totalDistance,
+            double totalMinutes
+    ) {
     }
 
     private record NavigableGraph(

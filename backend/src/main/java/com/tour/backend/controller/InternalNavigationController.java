@@ -1,6 +1,7 @@
 package com.tour.backend.controller;
 
 import com.tour.backend.model.InternalRouteRequest;
+import com.tour.backend.model.IndoorRouteRequest;
 import com.tour.backend.model.InternalSiteResolveRequest;
 import com.tour.backend.model.RoutePlanResponse;
 import com.tour.backend.service.InternalNavigationService;
@@ -48,5 +49,20 @@ public class InternalNavigationController {
                                             @RequestParam(required = false) String keyword,
                                             @RequestParam(defaultValue = "10") int limit) {
         return internalNavigationService.nearby(siteId, startNodeId, category, keyword, limit);
+    }
+
+    @GetMapping("/indoor/buildings")
+    public List<Map<String, Object>> indoorBuildings() {
+        return internalNavigationService.indoorBuildings();
+    }
+
+    @GetMapping("/indoor/buildings/{buildingId}/map")
+    public Map<String, Object> indoorMap(@PathVariable String buildingId) {
+        return internalNavigationService.indoorMap(buildingId);
+    }
+
+    @PostMapping("/indoor/buildings/{buildingId}/route")
+    public Map<String, Object> indoorRoute(@PathVariable String buildingId, @Valid @RequestBody IndoorRouteRequest request) {
+        return internalNavigationService.indoorRoute(buildingId, request);
     }
 }
