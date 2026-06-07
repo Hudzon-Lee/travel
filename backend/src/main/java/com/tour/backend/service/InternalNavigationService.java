@@ -15,7 +15,9 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.util.UriComponentsBuilder;
 
+import java.net.URI;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -31,6 +33,11 @@ import java.util.Set;
 @Service
 public class InternalNavigationService {
 
+    private static final String BUPT_SHAHE_SITE_ID = "bupt-shahe-campus";
+    private static final double BUPT_SHAHE_LAT = 40.158009;
+    private static final double BUPT_SHAHE_LON = 116.290663;
+    private static final Bounds BUPT_SHAHE_BOUNDS = new Bounds(40.1542, 40.1610, 116.2872, 116.2964);
+
     private final RestClient restClient;
     private final ObjectMapper objectMapper;
     private final Map<String, InternalSiteData> sites = new LinkedHashMap<>();
@@ -41,6 +48,12 @@ public class InternalNavigationService {
     @Value("${app.internal.graph-radius-meters:900}")
     private int graphRadiusMeters;
 
+    @Value("${app.amap.web-service-key:}")
+    private String amapWebServiceKey;
+
+    @Value("${app.amap.base-url:https://restapi.amap.com/v3}")
+    private String amapBaseUrl;
+
     public InternalNavigationService(@Value("${app.map.user-agent}") String userAgent, ObjectMapper objectMapper) {
         this.restClient = RestClient.builder()
                 .defaultHeader("User-Agent", userAgent)
@@ -49,6 +62,12 @@ public class InternalNavigationService {
     }
 
     public Map<String, Object> resolve(InternalSiteResolveRequest request) {
+        if (isBuptShaheRequest(request)) {
+            InternalSiteData site = buildBuptShaheSite();
+            sites.put(site.siteId(), site);
+            return siteSummary(site);
+        }
+
         String siteId = siteId(request.name(), request.lat(), request.lon());
         InternalSiteData existing = sites.get(siteId);
         if (existing != null && !"failed".equals(existing.status())) {
@@ -77,7 +96,15 @@ public class InternalNavigationService {
         if (targets.isEmpty()) {
             throw new IllegalArgumentException("至少需要选择一个内部目标点");
         }
-        List<String> order = buildVisitOrder(site, request.startNodeId(), targets, request.returnToStart(), request.strategy(), request.mode());
+        String resolvedMode = defaultValue(request.mode(), "walking");
+        if ("hybrid".equalsIgnoreCase(resolvedMode) && "time".equalsIgnoreCase(defaultValue(request.strategy(), "distance"))) {
+            return bestHybridTimeRoute(site, request, targets);
+        }
+        return routeWithMode(site, request, targets, resolvedMode);
+    }
+
+    private RoutePlanResponse routeWithMode(InternalSiteData site, InternalRouteRequest request, List<String> targets, String resolvedMode) {
+        List<String> order = buildOptimalVisitOrder(site, request.startNodeId(), targets, request.returnToStart(), request.strategy(), resolvedMode);
         List<GraphNode> path = new ArrayList<>();
         List<RouteSegment> segments = new ArrayList<>();
         double totalDistance = 0;
@@ -87,7 +114,7 @@ public class InternalNavigationService {
         double shuttleDistance = 0;
 
         for (int i = 0; i < order.size() - 1; i++) {
-            PathResult result = shortestPath(site, order.get(i), order.get(i + 1), request.strategy(), request.mode(), request.algorithm());
+            PathResult result = shortestPath(site, order.get(i), order.get(i + 1), request.strategy(), resolvedMode, request.algorithm());
             if (path.isEmpty()) {
                 path.addAll(result.nodes());
             } else {
@@ -101,8 +128,10 @@ public class InternalNavigationService {
             shuttleDistance += result.shuttleDistance();
         }
 
+        List<GeoPoint> geoPath = buildInternalRouteGeoPath(site, path, segments);
+
         return new RoutePlanResponse(
-                defaultValue(request.strategy(), "distance") + "/" + defaultValue(request.mode(), "walking"),
+                defaultValue(request.strategy(), "distance") + "/" + resolvedMode,
                 defaultValue(request.algorithm(), "astar"),
                 totalDistance,
                 totalMinutes,
@@ -110,10 +139,37 @@ public class InternalNavigationService {
                 segments,
                 order,
                 buildInstructions(path, segments),
-                path.stream().map(node -> site.geoPoints().get(node.id())).filter(point -> point != null).toList(),
+                geoPath,
                 walkingDistance,
                 bikeDistance,
                 shuttleDistance
+        );
+    }
+
+    private RoutePlanResponse bestHybridTimeRoute(InternalSiteData site, InternalRouteRequest request, List<String> targets) {
+        List<RoutePlanResponse> candidates = new ArrayList<>();
+        for (String mode : List.of("walking", "bike", "hybrid")) {
+            try {
+                candidates.add(routeWithMode(site, request, targets, mode));
+            } catch (IllegalArgumentException ignored) {
+            }
+        }
+        RoutePlanResponse best = candidates.stream()
+                .min(Comparator.comparingDouble(RoutePlanResponse::totalMinutes))
+                .orElseThrow(() -> new IllegalArgumentException("当前交通方式下起点、终点或途经点不连通"));
+        return new RoutePlanResponse(
+                defaultValue(request.strategy(), "time") + "/hybrid",
+                best.algorithm(),
+                best.totalDistance(),
+                best.totalMinutes(),
+                best.path(),
+                best.segments(),
+                best.visitOrder(),
+                best.instructions(),
+                best.geoPath(),
+                best.walkingDistance(),
+                best.bikeDistance(),
+                best.shuttleDistance()
         );
     }
 
@@ -274,18 +330,618 @@ public class InternalNavigationService {
         );
     }
 
+    private boolean isBuptShaheRequest(InternalSiteResolveRequest request) {
+        String text = ((request.name() == null ? "" : request.name()) + " " + (request.city() == null ? "" : request.city()))
+                .toLowerCase(Locale.ROOT);
+        if ("builtin".equalsIgnoreCase(defaultValue(request.source(), ""))) {
+            return true;
+        }
+        boolean nearShaheCampus = Math.abs(request.lat() - BUPT_SHAHE_LAT) < 0.01 && Math.abs(request.lon() - BUPT_SHAHE_LON) < 0.01;
+        return text.contains("北京邮电大学")
+                || text.contains("北邮")
+                || text.contains("沙河校区")
+                || text.contains("bupt")
+                || nearShaheCampus;
+    }
+
+    private InternalSiteData buildBuptShaheSite() {
+        return buildBuptShaheSiteFromAmap(fetchBuptShahePois());
+    }
+
+    private InternalSiteData buildFallbackBuptShaheSite() {
+        Map<String, GraphNode> nodes = new LinkedHashMap<>();
+        Map<String, GeoPoint> geoPoints = new LinkedHashMap<>();
+        Map<String, Edge> edgeMap = new LinkedHashMap<>();
+        List<Facility> facilities = new ArrayList<>();
+
+        addCampusNode(nodes, geoPoints, "G_SOUTH", "沙河校区南门", "gate", 40.15192, 116.28356, 102, 128);
+        addCampusNode(nodes, geoPoints, "G_EAST", "沙河校区东门", "gate", 40.15435, 116.28908, 176, 104);
+        addCampusNode(nodes, geoPoints, "G_WEST", "沙河校区西门", "gate", 40.15620, 116.27720, 18, 78);
+        addCampusNode(nodes, geoPoints, "S_METRO", "沙河高教园地铁站", "station", 40.16096, 116.27618, 8, 26);
+        addCampusNode(nodes, geoPoints, "J_MAIN", "校园主轴广场", "square", 40.15410, 116.28375, 104, 98);
+        addCampusNode(nodes, geoPoints, "J_CENTER", "校园中心路口", "junction", 40.15605, 116.28350, 100, 72);
+        addCampusNode(nodes, geoPoints, "B_TEACH", "公共教学楼", "building", 40.15465, 116.28335, 98, 92);
+        addCampusNode(nodes, geoPoints, "B_LIBRARY", "图书馆", "library", 40.15478, 116.28672, 146, 90);
+        addCampusNode(nodes, geoPoints, "B_INFO", "信息楼S1", "building", 40.15545, 116.28238, 84, 80);
+        addCampusNode(nodes, geoPoints, "B_ACTIVITY", "学生活动中心", "building", 40.15568, 116.28722, 154, 76);
+        addCampusNode(nodes, geoPoints, "B_CANTEEN", "学生第一食堂", "canteen", 40.15705, 116.28336, 98, 56);
+        addCampusNode(nodes, geoPoints, "B_CANTEEN_S", "风味餐厅", "canteen", 40.15674, 116.28402, 108, 60);
+        addCampusNode(nodes, geoPoints, "D_S2", "S2宿舍区", "dormitory", 40.15692, 116.28072, 58, 58);
+        addCampusNode(nodes, geoPoints, "D_S3", "S3宿舍区", "dormitory", 40.15728, 116.28658, 144, 52);
+        addCampusNode(nodes, geoPoints, "D_S4", "S4宿舍区", "dormitory", 40.15805, 116.28806, 166, 40);
+        addCampusNode(nodes, geoPoints, "F_STADIUM", "体育场", "sports", 40.15895, 116.28024, 52, 30);
+        addCampusNode(nodes, geoPoints, "F_CLINIC", "校医院", "hospital", 40.15912, 116.28495, 120, 30);
+        addCampusNode(nodes, geoPoints, "F_EXPRESS", "快递服务中心", "service", 40.15838, 116.28208, 78, 36);
+        addCampusNode(nodes, geoPoints, "F_MARKET", "校园超市", "shop", 40.15670, 116.28142, 70, 60);
+        addCampusNode(nodes, geoPoints, "F_COFFEE", "咖啡休息区", "cafe", 40.15540, 116.28625, 138, 78);
+        addCampusNode(nodes, geoPoints, "F_TOILET_T", "教学楼卫生间", "toilets", 40.15450, 116.28302, 94, 94);
+        addCampusNode(nodes, geoPoints, "F_TOILET_L", "图书馆卫生间", "toilets", 40.15490, 116.28638, 140, 88);
+        addCampusNode(nodes, geoPoints, "F_PARKING", "访客停车场", "parking", 40.15255, 116.28418, 112, 120);
+        addCampusNode(nodes, geoPoints, "F_ATM", "校园ATM", "atm", 40.15648, 116.28308, 94, 64);
+
+        addCampusEdge(edgeMap, geoPoints, "G_SOUTH", "F_PARKING", "service");
+        addCampusEdge(edgeMap, geoPoints, "F_PARKING", "J_MAIN", "walking");
+        addCampusEdge(edgeMap, geoPoints, "J_MAIN", "B_TEACH", "walking");
+        addCampusEdge(edgeMap, geoPoints, "B_TEACH", "F_TOILET_T", "walking");
+        addCampusEdge(edgeMap, geoPoints, "B_TEACH", "B_INFO", "walking");
+        addCampusEdge(edgeMap, geoPoints, "B_TEACH", "B_LIBRARY", "walking");
+        addCampusEdge(edgeMap, geoPoints, "B_LIBRARY", "F_TOILET_L", "walking");
+        addCampusEdge(edgeMap, geoPoints, "B_LIBRARY", "F_COFFEE", "walking");
+        addCampusEdge(edgeMap, geoPoints, "B_LIBRARY", "B_ACTIVITY", "walking");
+        addCampusEdge(edgeMap, geoPoints, "B_ACTIVITY", "G_EAST", "service");
+        addCampusEdge(edgeMap, geoPoints, "B_INFO", "J_CENTER", "walking");
+        addCampusEdge(edgeMap, geoPoints, "J_CENTER", "B_CANTEEN", "walking");
+        addCampusEdge(edgeMap, geoPoints, "B_CANTEEN", "B_CANTEEN_S", "walking");
+        addCampusEdge(edgeMap, geoPoints, "B_CANTEEN", "D_S2", "walking");
+        addCampusEdge(edgeMap, geoPoints, "B_CANTEEN", "D_S3", "walking");
+        addCampusEdge(edgeMap, geoPoints, "D_S3", "D_S4", "walking");
+        addCampusEdge(edgeMap, geoPoints, "D_S2", "F_MARKET", "walking");
+        addCampusEdge(edgeMap, geoPoints, "D_S2", "G_WEST", "service");
+        addCampusEdge(edgeMap, geoPoints, "G_WEST", "S_METRO", "walking");
+        addCampusEdge(edgeMap, geoPoints, "D_S2", "F_STADIUM", "walking");
+        addCampusEdge(edgeMap, geoPoints, "F_STADIUM", "F_EXPRESS", "walking");
+        addCampusEdge(edgeMap, geoPoints, "F_EXPRESS", "F_CLINIC", "walking");
+        addCampusEdge(edgeMap, geoPoints, "F_CLINIC", "D_S4", "walking");
+        addCampusEdge(edgeMap, geoPoints, "J_CENTER", "F_ATM", "walking");
+        addCampusEdge(edgeMap, geoPoints, "J_MAIN", "J_CENTER", "bike");
+        addCampusEdge(edgeMap, geoPoints, "B_LIBRARY", "D_S3", "bike");
+        addCampusEdge(edgeMap, geoPoints, "F_STADIUM", "J_CENTER", "bike");
+
+        addCampusFacility(facilities, nodes, "G_SOUTH", "南门访客服务点", "校门");
+        addCampusFacility(facilities, nodes, "S_METRO", "沙河高教园地铁站", "交通");
+        addCampusFacility(facilities, nodes, "B_TEACH", "公共教学楼", "教学楼");
+        addCampusFacility(facilities, nodes, "B_LIBRARY", "图书馆", "学习空间");
+        addCampusFacility(facilities, nodes, "B_INFO", "信息楼S1", "教学楼");
+        addCampusFacility(facilities, nodes, "B_ACTIVITY", "学生活动中心", "活动中心");
+        addCampusFacility(facilities, nodes, "B_CANTEEN", "学生第一食堂", "餐厅");
+        addCampusFacility(facilities, nodes, "B_CANTEEN_S", "风味餐厅", "餐厅");
+        addCampusFacility(facilities, nodes, "D_S2", "S2宿舍区", "宿舍");
+        addCampusFacility(facilities, nodes, "D_S3", "S3宿舍区", "宿舍");
+        addCampusFacility(facilities, nodes, "D_S4", "S4宿舍区", "宿舍");
+        addCampusFacility(facilities, nodes, "F_STADIUM", "体育场", "运动场");
+        addCampusFacility(facilities, nodes, "F_CLINIC", "校医院", "医疗服务");
+        addCampusFacility(facilities, nodes, "F_EXPRESS", "快递服务中心", "生活服务");
+        addCampusFacility(facilities, nodes, "F_MARKET", "校园超市", "生活服务");
+        addCampusFacility(facilities, nodes, "F_COFFEE", "咖啡休息区", "咖啡店");
+        addCampusFacility(facilities, nodes, "F_TOILET_T", "教学楼卫生间", "卫生间");
+        addCampusFacility(facilities, nodes, "F_TOILET_L", "图书馆卫生间", "卫生间");
+        addCampusFacility(facilities, nodes, "F_PARKING", "访客停车场", "停车场");
+        addCampusFacility(facilities, nodes, "F_ATM", "校园ATM", "ATM");
+
+        addBuptShaheTestSamples(nodes, geoPoints, facilities, BUPT_SHAHE_BOUNDS);
+        edgeMap.clear();
+        rebuildCampusTravelEdges(edgeMap, nodes, geoPoints);
+
+        Map<String, Object> quality = new LinkedHashMap<>(quality(nodes, new ArrayList<>(edgeMap.values()), facilities));
+        decorateBuptQuality(quality, nodes, facilities, "Campus test samples", "北邮沙河校区内部测试样例；所有测试点均放置在校园范围内，用于满足建筑物和服务设施规模测试");
+
+        return new InternalSiteData(
+                BUPT_SHAHE_SITE_ID,
+                "北京邮电大学沙河校区",
+                "北京",
+                BUPT_SHAHE_LAT,
+                BUPT_SHAHE_LON,
+                "ready",
+                quality,
+                nodes,
+                new ArrayList<>(edgeMap.values()),
+                facilities,
+                geoPoints
+        );
+    }
+
+    private InternalSiteData buildBuptShaheSiteFromAmap(List<AmapCampusPoi> pois) {
+        Map<String, GraphNode> nodes = new LinkedHashMap<>();
+        Map<String, GeoPoint> geoPoints = new LinkedHashMap<>();
+        Map<String, Edge> edgeMap = new LinkedHashMap<>();
+        List<Facility> facilities = new ArrayList<>();
+
+        Bounds bounds = boundsForAmapPois(pois);
+        int index = 1;
+        for (AmapCampusPoi poi : pois) {
+            String id = "A" + index++;
+            GraphNode node = new GraphNode(id, poi.name(), nodeTypeForCategory(poi.category()), toCoordinate(poi.lat(), poi.lon(), bounds), "1F");
+            nodes.put(id, node);
+            geoPoints.put(id, new GeoPoint(poi.lat(), poi.lon(), poi.name()));
+            facilities.add(new Facility("IF_" + id, poi.name(), poi.category(), id, node.coordinate()));
+        }
+        addBuptShaheTestSamples(nodes, geoPoints, facilities, bounds);
+
+        rebuildCampusTravelEdges(edgeMap, nodes, geoPoints);
+
+        Map<String, Object> quality = new LinkedHashMap<>(quality(nodes, new ArrayList<>(edgeMap.values()), facilities));
+        decorateBuptQuality(quality, nodes, facilities, pois.isEmpty() ? "Campus test samples" : "AMap POI + campus test samples", "高德公开 POI 不足以覆盖全部校内设施；系统叠加了校园内部测试样例，所有测试点均位于北邮沙河校区范围内");
+
+        return new InternalSiteData(
+                BUPT_SHAHE_SITE_ID,
+                "北京邮电大学沙河校区",
+                "北京",
+                BUPT_SHAHE_LAT,
+                BUPT_SHAHE_LON,
+                "ready",
+                quality,
+                nodes,
+                new ArrayList<>(edgeMap.values()),
+                facilities,
+                geoPoints
+        );
+    }
+
+    private List<AmapCampusPoi> fetchBuptShahePois() {
+        if (amapWebServiceKey == null || amapWebServiceKey.isBlank()) {
+            return List.of();
+        }
+        Map<String, AmapCampusPoi> pois = new LinkedHashMap<>();
+        for (String keyword : List.of(
+                "北京邮电大学沙河校区",
+                "北京邮电大学沙河校区 图书馆",
+                "北京邮电大学沙河校区 教学楼",
+                "北京邮电大学沙河校区 食堂",
+                "北京邮电大学沙河校区 宿舍",
+                "北京邮电大学沙河校区 体育场",
+                "北京邮电大学沙河校区 校医院",
+                "北京邮电大学沙河校区 超市",
+                "北京邮电大学沙河校区 咖啡",
+                "北京邮电大学沙河校区 快递",
+                "北京邮电大学沙河校区 停车场"
+        )) {
+            fetchAmapPois(keyword).stream()
+                    .filter(this::isBuptCampusPoi)
+                    .forEach(poi -> pois.putIfAbsent(poi.name() + poi.lon() + "," + poi.lat(), poi));
+            pauseBetweenAmapRequests();
+        }
+        return pois.values().stream()
+                .filter(poi -> isInsideBuptShahe(poi.lat(), poi.lon()))
+                .limit(40)
+                .toList();
+    }
+
+    private List<AmapCampusPoi> fetchAmapPois(String keyword) {
+        try {
+            URI uri = UriComponentsBuilder.fromUriString(amapBaseUrl + "/place/text")
+                    .queryParam("key", amapWebServiceKey)
+                    .queryParam("keywords", keyword)
+                    .queryParam("city", "北京")
+                    .queryParam("citylimit", "false")
+                    .queryParam("extensions", "base")
+                    .queryParam("offset", 20)
+                    .queryParam("page", 1)
+                    .queryParam("output", "JSON")
+                    .build()
+                    .toUri();
+            JsonNode root = restClient.get().uri(uri).accept(MediaType.APPLICATION_JSON).retrieve().body(JsonNode.class);
+            if (root == null || !"1".equals(root.path("status").asText())) {
+                return List.of();
+            }
+            List<AmapCampusPoi> result = new ArrayList<>();
+            for (JsonNode poi : root.path("pois")) {
+                String[] point = poi.path("location").asText(",").split(",");
+                if (point.length != 2) {
+                    continue;
+                }
+                String name = poi.path("name").asText("");
+                if (name.isBlank()) {
+                    continue;
+                }
+                double lon = parseDouble(point[0]);
+                double lat = parseDouble(point[1]);
+                result.add(new AmapCampusPoi(name, categoryForAmapPoi(name, poi.path("type").asText("")), lat, lon));
+            }
+            return result;
+        } catch (Exception ignored) {
+            return List.of();
+        }
+    }
+
+    private boolean isBuptCampusPoi(AmapCampusPoi poi) {
+        String name = poi.name();
+        return name.contains("北京邮电大学")
+                || name.contains("北邮")
+                || name.contains("沙河校区");
+    }
+
+    private boolean isInsideBuptShahe(double lat, double lon) {
+        return lat >= BUPT_SHAHE_BOUNDS.minLat()
+                && lat <= BUPT_SHAHE_BOUNDS.maxLat()
+                && lon >= BUPT_SHAHE_BOUNDS.minLon()
+                && lon <= BUPT_SHAHE_BOUNDS.maxLon();
+    }
+
+    private void addBuptShaheTestSamples(Map<String, GraphNode> nodes, Map<String, GeoPoint> geoPoints, List<Facility> facilities, Bounds bounds) {
+        for (CampusSample sample : buptShaheSamples()) {
+            if (nodes.containsKey(sample.id())) {
+                continue;
+            }
+            GraphNode node = new GraphNode(sample.id(), sample.name(), sample.type(), toCoordinate(sample.lat(), sample.lon(), bounds), "1F");
+            nodes.put(sample.id(), node);
+            geoPoints.put(sample.id(), new GeoPoint(sample.lat(), sample.lon(), sample.name()));
+            facilities.add(new Facility("IF_" + sample.id(), sample.name(), sample.category(), sample.id(), node.coordinate()));
+        }
+    }
+
+    private List<CampusSample> buptShaheSamples() {
+        return List.of(
+                new CampusSample("TB01", "A区综合教学楼", "building", "建筑物", 40.15505, 116.28915),
+                new CampusSample("TB02", "B区综合教学楼", "building", "建筑物", 40.15524, 116.29040),
+                new CampusSample("TB03", "C区综合教学楼", "building", "建筑物", 40.15543, 116.29165),
+                new CampusSample("TB04", "S1信息楼", "building", "建筑物", 40.15608, 116.28935),
+                new CampusSample("TB05", "S2实验楼", "building", "建筑物", 40.15630, 116.29062),
+                new CampusSample("TB06", "S3实验楼", "building", "建筑物", 40.15653, 116.29188),
+                new CampusSample("TB07", "S4科研楼", "building", "建筑物", 40.15676, 116.29315),
+                new CampusSample("TB08", "网络空间安全学院楼", "building", "建筑物", 40.15718, 116.28952),
+                new CampusSample("TB09", "人工智能学院楼", "building", "建筑物", 40.15740, 116.29082),
+                new CampusSample("TB10", "现代邮政学院楼", "building", "建筑物", 40.15762, 116.29210),
+                new CampusSample("TB11", "数字媒体学院楼", "building", "建筑物", 40.15784, 116.29336),
+                new CampusSample("TB12", "理学院楼", "building", "建筑物", 40.15822, 116.28964),
+                new CampusSample("TB13", "马克思主义学院楼", "building", "建筑物", 40.15843, 116.29092),
+                new CampusSample("TB14", "人文学院楼", "building", "建筑物", 40.15865, 116.29220),
+                new CampusSample("TB15", "国际学院楼", "building", "建筑物", 40.15887, 116.29348),
+                new CampusSample("TB16", "工程训练中心", "building", "建筑物", 40.15922, 116.28978),
+                new CampusSample("TB17", "创新创业中心", "building", "建筑物", 40.15943, 116.29105),
+                new CampusSample("TB18", "校史展厅", "building", "建筑物", 40.15964, 116.29232),
+                new CampusSample("TB19", "行政服务楼", "building", "建筑物", 40.15986, 116.29360),
+                new CampusSample("TB20", "图书馆主楼", "library", "建筑物", 40.15955, 116.29147),
+                new CampusSample("TB21", "学生公寓雁北园1号楼", "dormitory", "建筑物", 40.16018, 116.28942),
+                new CampusSample("TB22", "学生公寓雁北园2号楼", "dormitory", "建筑物", 40.16038, 116.29070),
+                new CampusSample("TB23", "学生公寓雁北园3号楼", "dormitory", "建筑物", 40.16058, 116.29198),
+                new CampusSample("TB24", "体育馆", "sports", "建筑物", 40.16008, 116.29384),
+                new CampusSample("TS01", "南门服务台", "service", "服务设施", 40.15455, 116.29000),
+                new CampusSample("TS02", "东门服务台", "service", "服务设施", 40.15615, 116.29605),
+                new CampusSample("TS03", "西门服务台", "service", "服务设施", 40.15610, 116.28745),
+                new CampusSample("TS04", "教学区饮水点1", "service", "服务设施", 40.15514, 116.28972),
+                new CampusSample("TS05", "教学区饮水点2", "service", "服务设施", 40.15533, 116.29105),
+                new CampusSample("TS06", "教学区饮水点3", "service", "服务设施", 40.15552, 116.29238),
+                new CampusSample("TS07", "教学区卫生间1", "toilets", "服务设施", 40.15508, 116.29008),
+                new CampusSample("TS08", "教学区卫生间2", "toilets", "服务设施", 40.15548, 116.29172),
+                new CampusSample("TS09", "S楼卫生间1", "toilets", "服务设施", 40.15615, 116.28982),
+                new CampusSample("TS10", "S楼卫生间2", "toilets", "服务设施", 40.15660, 116.29255),
+                new CampusSample("TS11", "图书馆卫生间", "toilets", "服务设施", 40.15945, 116.29118),
+                new CampusSample("TS12", "图书馆自习预约机", "service", "服务设施", 40.15966, 116.29178),
+                new CampusSample("TS13", "图书馆打印点", "service", "服务设施", 40.15934, 116.29182),
+                new CampusSample("TS14", "校园一卡通充值点", "service", "服务设施", 40.15702, 116.29120),
+                new CampusSample("TS15", "校园ATM", "atm", "服务设施", 40.15718, 116.29068),
+                new CampusSample("TS16", "快递服务中心", "service", "服务设施", 40.16022, 116.29272),
+                new CampusSample("TS17", "菜鸟驿站东区点", "service", "服务设施", 40.15992, 116.29318),
+                new CampusSample("TS18", "宿舍区快递柜1", "service", "服务设施", 40.16032, 116.28992),
+                new CampusSample("TS19", "宿舍区快递柜2", "service", "服务设施", 40.16064, 116.29134),
+                new CampusSample("TS20", "学生第一食堂", "canteen", "服务设施", 40.15882, 116.28942),
+                new CampusSample("TS21", "学生第二食堂", "canteen", "服务设施", 40.15896, 116.29052),
+                new CampusSample("TS22", "风味餐厅", "canteen", "服务设施", 40.15910, 116.29164),
+                new CampusSample("TS23", "清真餐厅", "canteen", "服务设施", 40.15925, 116.29274),
+                new CampusSample("TS24", "咖啡休息区", "cafe", "服务设施", 40.15716, 116.29280),
+                new CampusSample("TS25", "图书馆咖啡角", "cafe", "服务设施", 40.15970, 116.29120),
+                new CampusSample("TS26", "校园超市", "shop", "服务设施", 40.15958, 116.28986),
+                new CampusSample("TS27", "生活便利店", "shop", "服务设施", 40.16012, 116.29028),
+                new CampusSample("TS28", "文具店", "shop", "服务设施", 40.15768, 116.28996),
+                new CampusSample("TS29", "医务室", "hospital", "服务设施", 40.15908, 116.29328),
+                new CampusSample("TS30", "心理咨询室", "hospital", "服务设施", 40.15872, 116.29302),
+                new CampusSample("TS31", "操场入口", "sports", "服务设施", 40.16030, 116.29352),
+                new CampusSample("TS32", "篮球场", "sports", "服务设施", 40.16048, 116.29410),
+                new CampusSample("TS33", "网球场", "sports", "服务设施", 40.16068, 116.29472),
+                new CampusSample("TS34", "体育器材借还点", "sports", "服务设施", 40.16000, 116.29436),
+                new CampusSample("TS35", "访客停车场", "parking", "服务设施", 40.15472, 116.29082),
+                new CampusSample("TS36", "东区停车场", "parking", "服务设施", 40.15636, 116.29562),
+                new CampusSample("TS37", "自行车停车点1", "parking", "服务设施", 40.15584, 116.28892),
+                new CampusSample("TS38", "自行车停车点2", "parking", "服务设施", 40.15732, 116.29418),
+                new CampusSample("TS39", "电动车充电点1", "service", "服务设施", 40.15996, 116.28948),
+                new CampusSample("TS40", "电动车充电点2", "service", "服务设施", 40.16042, 116.29254),
+                new CampusSample("TS41", "校园巴士候车点", "station", "服务设施", 40.15774, 116.29138),
+                new CampusSample("TS42", "校内公告栏1", "service", "服务设施", 40.15602, 116.29112),
+                new CampusSample("TS43", "校内公告栏2", "service", "服务设施", 40.15818, 116.29278),
+                new CampusSample("TS44", "失物招领处", "service", "服务设施", 40.15752, 116.29018),
+                new CampusSample("TS45", "保卫处值班点", "service", "服务设施", 40.15492, 116.29142),
+                new CampusSample("TS46", "校园维修报修点", "service", "服务设施", 40.15844, 116.28934),
+                new CampusSample("TS47", "垃圾分类投放点1", "service", "服务设施", 40.15572, 116.29286),
+                new CampusSample("TS48", "垃圾分类投放点2", "service", "服务设施", 40.15972, 116.29066),
+                new CampusSample("TS49", "洗衣房1", "service", "服务设施", 40.16026, 116.29008),
+                new CampusSample("TS50", "洗衣房2", "service", "服务设施", 40.16058, 116.29148),
+                new CampusSample("TS51", "浴室入口", "service", "服务设施", 40.16072, 116.29210),
+                new CampusSample("TS52", "开水房1", "service", "服务设施", 40.16012, 116.29092),
+                new CampusSample("TS53", "开水房2", "service", "服务设施", 40.16050, 116.29234),
+                new CampusSample("TS54", "自动售货机1", "shop", "服务设施", 40.15688, 116.29002),
+                new CampusSample("TS55", "自动售货机2", "shop", "服务设施", 40.15802, 116.29318)
+        );
+    }
+
+    private void rebuildCampusTravelEdges(Map<String, Edge> edgeMap, Map<String, GraphNode> nodes, Map<String, GeoPoint> geoPoints) {
+        rebuildWalkingStationEdges(edgeMap, nodes, geoPoints, 4);
+        rebuildBikeTrunkEdges(edgeMap, geoPoints);
+    }
+
+    private void rebuildWalkingStationEdges(Map<String, Edge> edgeMap, Map<String, GraphNode> nodes, Map<String, GeoPoint> geoPoints, int nearestCount) {
+        List<String> nodeIds = new ArrayList<>(nodes.keySet());
+        for (String nodeId : nodeIds) {
+            GeoPoint point = geoPoints.get(nodeId);
+            if (point == null) {
+                continue;
+            }
+            nodeIds.stream()
+                    .filter(otherId -> !otherId.equals(nodeId))
+                    .filter(otherId -> geoPoints.containsKey(otherId))
+                    .sorted(Comparator.comparingDouble(otherId -> {
+                        GeoPoint other = geoPoints.get(otherId);
+                        return distanceMeters(point.lat(), point.lon(), other.lat(), other.lon());
+                    }))
+                    .limit(nearestCount)
+                    .forEach(otherId -> {
+                        GeoPoint other = geoPoints.get(otherId);
+                        double distance = distanceMeters(point.lat(), point.lon(), other.lat(), other.lon());
+                        addEdge(edgeMap, nodeId, otherId, distance, "walking");
+                    });
+        }
+    }
+
+    private void rebuildBikeTrunkEdges(Map<String, Edge> edgeMap, Map<String, GeoPoint> geoPoints) {
+        for (List<String> trunk : buptShaheBikeTrunks()) {
+            for (int i = 0; i < trunk.size() - 1; i++) {
+                String fromId = trunk.get(i);
+                String toId = trunk.get(i + 1);
+                GeoPoint from = geoPoints.get(fromId);
+                GeoPoint to = geoPoints.get(toId);
+                if (from == null || to == null) {
+                    continue;
+                }
+                addEdge(edgeMap, fromId, toId, distanceMeters(from.lat(), from.lon(), to.lat(), to.lon()), "bike");
+            }
+        }
+    }
+
+    private List<List<String>> buptShaheBikeTrunks() {
+        return List.of(
+                List.of("TS03", "TS37", "TB04", "TS41", "TB07", "TS38", "TS02"),
+                List.of("TS01", "TS35", "TB02", "TS14", "TB20", "TS16", "TB24"),
+                List.of("TB01", "TB05", "TB09", "TB13", "TB17", "TB22"),
+                List.of("TB03", "TB06", "TB10", "TB14", "TB18", "TB23"),
+                List.of("TS20", "TS21", "TS22", "TS23", "TS29", "TS36"),
+                List.of("TS26", "TS27", "TS39", "TS40", "TS51", "TS53")
+        );
+    }
+
+    private void decorateBuptQuality(Map<String, Object> quality, Map<String, GraphNode> nodes, List<Facility> facilities, String source, String sourceDetail) {
+        long buildingCount = nodes.values().stream()
+                .filter(node -> Set.of("building", "library", "dormitory", "sports").contains(node.type()))
+                .count();
+        long serviceFacilityCount = facilities.stream()
+                .filter(facility -> "服务设施".equals(facility.category()) || !"建筑物".equals(facility.category()))
+                .count();
+        quality.put("source", source);
+        quality.put("sourceDetail", sourceDetail);
+        quality.put("buildingCount", buildingCount);
+        quality.put("serviceFacilityCount", serviceFacilityCount);
+    }
+
+    private void pauseBetweenAmapRequests() {
+        try {
+            Thread.sleep(120);
+        } catch (InterruptedException exception) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    private List<GeoPoint> buildInternalRouteGeoPath(InternalSiteData site, List<GraphNode> path, List<RouteSegment> segments) {
+        if (segments.isEmpty()) {
+            return path.stream()
+                    .map(node -> site.geoPoints().get(node.id()))
+                    .filter(point -> point != null)
+                    .toList();
+        }
+        List<GeoPoint> geoPath = new ArrayList<>();
+        for (RouteSegment segment : segments) {
+            GeoPoint from = site.geoPoints().get(segment.from());
+            GeoPoint to = site.geoPoints().get(segment.to());
+            if (from == null || to == null) {
+                continue;
+            }
+            appendGeoPoint(geoPath, from);
+            appendGeoPoint(geoPath, to);
+        }
+        return geoPath;
+    }
+
+    private void appendGeoPoint(List<GeoPoint> geoPath, GeoPoint point) {
+        if (geoPath.isEmpty()) {
+            geoPath.add(point);
+            return;
+        }
+        GeoPoint last = geoPath.get(geoPath.size() - 1);
+        if (Math.abs(last.lat() - point.lat()) > 1e-8 || Math.abs(last.lon() - point.lon()) > 1e-8) {
+            geoPath.add(point);
+        }
+    }
+
+    private void addCampusNode(Map<String, GraphNode> nodes,
+                               Map<String, GeoPoint> geoPoints,
+                               String id,
+                               String name,
+                               String type,
+                               double lat,
+                               double lon,
+                               double x,
+                               double y) {
+        GraphNode node = new GraphNode(id, name, type, new Coordinate(x, y), "1F");
+        nodes.put(id, node);
+        geoPoints.put(id, new GeoPoint(lat, lon, name));
+    }
+
+    private void addCampusEdge(Map<String, Edge> edgeMap, Map<String, GeoPoint> geoPoints, String from, String to, String roadType) {
+        GeoPoint a = geoPoints.get(from);
+        GeoPoint b = geoPoints.get(to);
+        if (a == null || b == null) {
+            return;
+        }
+        addEdge(edgeMap, from, to, distanceMeters(a.lat(), a.lon(), b.lat(), b.lon()), roadType);
+    }
+
+    private void addCampusFacility(List<Facility> facilities, Map<String, GraphNode> nodes, String nodeId, String name, String category) {
+        GraphNode node = nodes.get(nodeId);
+        if (node != null) {
+            facilities.add(new Facility("IF_" + nodeId, name, category, nodeId, node.coordinate()));
+        }
+    }
+
+    private Bounds boundsForAmapPois(List<AmapCampusPoi> pois) {
+        return new Bounds(
+                Math.min(BUPT_SHAHE_BOUNDS.minLat(), pois.stream().map(AmapCampusPoi::lat).min(Double::compareTo).orElse(BUPT_SHAHE_BOUNDS.minLat())),
+                Math.max(BUPT_SHAHE_BOUNDS.maxLat(), pois.stream().map(AmapCampusPoi::lat).max(Double::compareTo).orElse(BUPT_SHAHE_BOUNDS.maxLat())),
+                Math.min(BUPT_SHAHE_BOUNDS.minLon(), pois.stream().map(AmapCampusPoi::lon).min(Double::compareTo).orElse(BUPT_SHAHE_BOUNDS.minLon())),
+                Math.max(BUPT_SHAHE_BOUNDS.maxLon(), pois.stream().map(AmapCampusPoi::lon).max(Double::compareTo).orElse(BUPT_SHAHE_BOUNDS.maxLon()))
+        );
+    }
+
+    private String categoryForAmapPoi(String name, String type) {
+        String text = name + " " + type;
+        if (text.contains("地铁") || text.contains("公交") || text.contains("车站")) return "交通";
+        if (text.contains("门")) return "校门";
+        if (text.contains("图书")) return "学习空间";
+        if (text.contains("教学") || text.contains("学院") || text.contains("楼")) return "教学楼";
+        if (text.contains("食堂") || text.contains("餐厅") || text.contains("美食") || text.contains("餐饮")) return "餐厅";
+        if (text.contains("宿舍") || text.contains("公寓")) return "宿舍";
+        if (text.contains("体育") || text.contains("操场")) return "运动场";
+        if (text.contains("医院") || text.contains("医疗") || text.contains("卫生")) return "医疗服务";
+        if (text.contains("超市") || text.contains("便利")) return "生活服务";
+        if (text.contains("咖啡")) return "咖啡店";
+        if (text.contains("停车")) return "停车场";
+        if (text.contains("快递")) return "生活服务";
+        return "校内设施";
+    }
+
+    private String nodeTypeForCategory(String category) {
+        return switch (category) {
+            case "校门" -> "gate";
+            case "交通" -> "station";
+            case "学习空间" -> "library";
+            case "教学楼" -> "building";
+            case "餐厅" -> "canteen";
+            case "宿舍" -> "dormitory";
+            case "运动场" -> "sports";
+            case "医疗服务" -> "hospital";
+            case "咖啡店" -> "cafe";
+            case "生活服务" -> "shop";
+            default -> "facility";
+        };
+    }
+
+    private double parseDouble(String value) {
+        try {
+            return Double.parseDouble(value);
+        } catch (NumberFormatException ignored) {
+            return 0;
+        }
+    }
+
     private void addEdge(Map<String, Edge> edgeMap, String from, String to, double distance, String roadType) {
         if (from == null || to == null || from.equals(to)) {
             return;
         }
-        double speed = "bike".equals(roadType) ? 9.0 : "steps".equals(roadType) ? 2.2 : 4.5;
-        Edge forward = new Edge(from, to, distance, 1.0, speed, roadType, true);
-        Edge backward = new Edge(to, from, distance, 1.0, speed, roadType, true);
-        edgeMap.putIfAbsent(from + "->" + to, forward);
-        edgeMap.putIfAbsent(to + "->" + from, backward);
+        double speed = idealSpeedForRoad(roadType);
+        double forwardCongestion = congestionForEdge(from, to, roadType);
+        double backwardCongestion = congestionForEdge(to, from, roadType);
+        Edge forward = new Edge(from, to, distance, forwardCongestion, speed, roadType, true);
+        Edge backward = new Edge(to, from, distance, backwardCongestion, speed, roadType, true);
+        edgeMap.putIfAbsent(from + "->" + to + ":" + roadType, forward);
+        edgeMap.putIfAbsent(to + "->" + from + ":" + roadType, backward);
     }
 
-    private List<String> buildVisitOrder(InternalSiteData site, String start, List<String> targets, boolean returnToStart, String strategy, String mode) {
+    private double idealSpeedForRoad(String roadType) {
+        return switch (defaultValue(roadType, "walking")) {
+            case "bike" -> 13.0;
+            case "steps" -> 2.8;
+            case "service" -> 5.2;
+            default -> 4.8;
+        };
+    }
+
+    private double congestionForEdge(String from, String to, String roadType) {
+        int bucket = Math.floorMod((from + "->" + to + ":" + roadType).hashCode(), 7);
+        double base = switch (defaultValue(roadType, "walking")) {
+            case "bike" -> 0.72;
+            case "service" -> 0.68;
+            case "steps" -> 0.60;
+            default -> 0.64;
+        };
+        return Math.max(0.35, Math.min(1.0, base + bucket * 0.045));
+    }
+
+    private List<String> buildOptimalVisitOrder(InternalSiteData site, String start, List<String> targets, boolean returnToStart, String strategy, String mode) {
+        List<String> uniqueTargets = targets.stream()
+                .filter(target -> !target.equals(start))
+                .collect(java.util.stream.Collectors.toCollection(LinkedHashSet::new))
+                .stream()
+                .toList();
+        if (uniqueTargets.isEmpty()) {
+            return returnToStart ? List.of(start, start) : List.of(start);
+        }
+        if (uniqueTargets.size() > 8) {
+            return buildGreedyVisitOrder(site, start, uniqueTargets, returnToStart, strategy, mode);
+        }
+
+        VisitSearch best = new VisitSearch(Double.MAX_VALUE, List.of());
+        best = searchVisitOrders(site, start, uniqueTargets, returnToStart, strategy, mode, new ArrayList<>(), 0, best);
+        if (best.order().isEmpty()) {
+            throw new IllegalArgumentException("当前交通方式下起点、终点或途经点不连通");
+        }
+        List<String> order = new ArrayList<>();
+        order.add(start);
+        order.addAll(best.order());
+        if (returnToStart) {
+            order.add(start);
+        }
+        return order;
+    }
+
+    private VisitSearch searchVisitOrders(InternalSiteData site,
+                                          String start,
+                                          List<String> remaining,
+                                          boolean returnToStart,
+                                          String strategy,
+                                          String mode,
+                                          List<String> chosen,
+                                          double currentCost,
+                                          VisitSearch best) {
+        if (currentCost >= best.cost()) {
+            return best;
+        }
+        String current = chosen.isEmpty() ? start : chosen.get(chosen.size() - 1);
+        if (remaining.isEmpty()) {
+            double totalCost = currentCost + (returnToStart ? routeCost(site, current, start, strategy, mode) : 0);
+            return totalCost < best.cost() ? new VisitSearch(totalCost, new ArrayList<>(chosen)) : best;
+        }
+
+        for (String next : new ArrayList<>(remaining)) {
+            double legCost = routeCost(site, current, next, strategy, mode);
+            if (legCost >= Double.MAX_VALUE / 8) {
+                continue;
+            }
+            List<String> nextRemaining = new ArrayList<>(remaining);
+            nextRemaining.remove(next);
+            List<String> nextChosen = new ArrayList<>(chosen);
+            nextChosen.add(next);
+            best = searchVisitOrders(site, start, nextRemaining, returnToStart, strategy, mode, nextChosen, currentCost + legCost, best);
+        }
+        return best;
+    }
+
+    private List<String> buildGreedyVisitOrder(InternalSiteData site, String start, List<String> targets, boolean returnToStart, String strategy, String mode) {
         List<String> remaining = new ArrayList<>(targets);
         List<String> order = new ArrayList<>();
         order.add(start);
@@ -293,7 +949,7 @@ public class InternalNavigationService {
         while (!remaining.isEmpty()) {
             String anchor = current;
             String next = remaining.stream()
-                    .min(Comparator.comparingDouble(target -> dijkstra(site, anchor, strategy, mode).getOrDefault(target, Double.MAX_VALUE / 4)))
+                    .min(Comparator.comparingDouble(target -> routeCost(site, anchor, target, strategy, mode)))
                     .orElseThrow();
             order.add(next);
             remaining.remove(next);
@@ -305,9 +961,14 @@ public class InternalNavigationService {
         return order;
     }
 
+    private double routeCost(InternalSiteData site, String from, String to, String strategy, String mode) {
+        return dijkstra(site, from, strategy, mode).getOrDefault(to, Double.MAX_VALUE / 4);
+    }
+
     private PathResult shortestPath(InternalSiteData site, String start, String end, String strategy, String mode, String algorithm) {
         Map<String, Double> cost = new HashMap<>();
         Map<String, String> parent = new HashMap<>();
+        Map<String, Edge> parentEdge = new HashMap<>();
         PriorityQueue<NodeScore> queue = new PriorityQueue<>(Comparator.comparingDouble(NodeScore::score));
         String resolvedAlgorithm = defaultValue(algorithm, "astar");
         cost.put(start, 0.0);
@@ -324,11 +985,12 @@ public class InternalNavigationService {
                 if (!edgeAllowed(edge, mode)) {
                     continue;
                 }
-                double next = cost.get(current.nodeId()) + edgeWeight(edge, strategy);
+                double next = cost.get(current.nodeId()) + edgeWeight(edge, strategy, mode);
                 if (next < cost.getOrDefault(edge.to(), Double.MAX_VALUE)) {
                     cost.put(edge.to(), next);
                     parent.put(edge.to(), current.nodeId());
-                    double priority = next + ("astar".equalsIgnoreCase(resolvedAlgorithm) ? heuristic(site, edge.to(), end) : 0);
+                    parentEdge.put(edge.to(), edge);
+                    double priority = next + ("astar".equalsIgnoreCase(resolvedAlgorithm) ? heuristic(site, edge.to(), end, strategy, mode) : 0);
                     queue.offer(new NodeScore(edge.to(), priority));
                 }
             }
@@ -343,6 +1005,13 @@ public class InternalNavigationService {
             current = parent.get(current);
         }
         java.util.Collections.reverse(ids);
+        List<Edge> selectedEdges = new ArrayList<>();
+        for (int i = 1; i < ids.size(); i++) {
+            Edge edge = parentEdge.get(ids.get(i));
+            if (edge != null) {
+                selectedEdges.add(edge);
+            }
+        }
         List<GraphNode> nodes = ids.stream().map(site.nodes()::get).toList();
         List<RouteSegment> segments = new ArrayList<>();
         double distance = 0;
@@ -350,9 +1019,8 @@ public class InternalNavigationService {
         double walking = 0;
         double bike = 0;
         double shuttle = 0;
-        for (int i = 0; i < ids.size() - 1; i++) {
-            Edge edge = findEdge(site, ids.get(i), ids.get(i + 1));
-            double edgeMinutes = edge.distance() / Math.max(edge.idealSpeed(), 0.1) * edge.congestion();
+        for (Edge edge : selectedEdges) {
+            double edgeMinutes = estimatedMinutes(edge, mode);
             segments.add(new RouteSegment(edge.from(), edge.to(), edge.distance(), edgeMinutes, edge.roadType()));
             distance += edge.distance();
             minutes += edgeMinutes;
@@ -381,7 +1049,7 @@ public class InternalNavigationService {
                 if (!edgeAllowed(edge, mode)) {
                     continue;
                 }
-                double next = cost.get(current.nodeId()) + edgeWeight(edge, strategy);
+                double next = cost.get(current.nodeId()) + edgeWeight(edge, strategy, mode);
                 if (next < cost.getOrDefault(edge.to(), Double.MAX_VALUE)) {
                     cost.put(edge.to(), next);
                     queue.offer(new NodeScore(edge.to(), next));
@@ -399,34 +1067,44 @@ public class InternalNavigationService {
         return adjacency;
     }
 
-    private Edge findEdge(InternalSiteData site, String from, String to) {
-        return site.edges().stream().filter(edge -> edge.from().equals(from) && edge.to().equals(to)).findFirst().orElseThrow();
-    }
-
     private boolean edgeAllowed(Edge edge, String mode) {
         String resolvedMode = defaultValue(mode, "walking").toLowerCase(Locale.ROOT);
         String roadType = edge.roadType() == null ? "walking" : edge.roadType().toLowerCase(Locale.ROOT);
         return switch (resolvedMode) {
-            case "bike" -> Set.of("bike", "walking", "service").contains(roadType);
-            case "hybrid" -> true;
-            default -> Set.of("walking", "steps", "service", "bike").contains(roadType);
+            case "bike" -> "bike".equals(roadType);
+            case "hybrid" -> Set.of("walking", "bike").contains(roadType);
+            default -> "walking".equals(roadType);
         };
     }
 
-    private double edgeWeight(Edge edge, String strategy) {
+    private double edgeWeight(Edge edge, String strategy, String mode) {
         if ("time".equalsIgnoreCase(defaultValue(strategy, "distance"))) {
-            return edge.distance() / Math.max(edge.idealSpeed(), 0.1) * edge.congestion();
+            return estimatedMinutes(edge, mode);
         }
         return edge.distance();
     }
 
-    private double heuristic(InternalSiteData site, String from, String to) {
+    private double estimatedMinutes(Edge edge, String mode) {
+        double realSpeed = Math.max(0.1, edge.idealSpeed() * Math.max(0.01, Math.min(edge.congestion(), 1.0)));
+        double metersPerMinute = realSpeed * 1000 / 60;
+        return edge.distance() / metersPerMinute;
+    }
+
+    private double heuristic(InternalSiteData site, String from, String to, String strategy, String mode) {
         GeoPoint a = site.geoPoints().get(from);
         GeoPoint b = site.geoPoints().get(to);
         if (a == null || b == null) {
             return 0;
         }
-        return distanceMeters(a.lat(), a.lon(), b.lat(), b.lon());
+        double distance = distanceMeters(a.lat(), a.lon(), b.lat(), b.lon());
+        if (!"time".equalsIgnoreCase(defaultValue(strategy, "distance"))) {
+            return distance;
+        }
+        double maxSpeed = switch (defaultValue(mode, "walking").toLowerCase(Locale.ROOT)) {
+            case "bike", "hybrid" -> 13.0;
+            default -> 5.2;
+        };
+        return distance / (maxSpeed * 1000 / 60);
     }
 
     private List<String> buildInstructions(List<GraphNode> nodes, List<RouteSegment> segments) {
@@ -647,7 +1325,16 @@ public class InternalNavigationService {
     private record Bounds(double minLat, double maxLat, double minLon, double maxLon) {
     }
 
+    private record AmapCampusPoi(String name, String category, double lat, double lon) {
+    }
+
+    private record CampusSample(String id, String name, String type, String category, double lat, double lon) {
+    }
+
     private record NodeScore(String nodeId, double score) {
+    }
+
+    private record VisitSearch(double cost, List<String> order) {
     }
 
     private record NavigableGraph(

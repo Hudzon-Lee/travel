@@ -13,7 +13,7 @@
           :key="item.key"
           class="nav-btn"
           :class="{ active: currentSection === item.key }"
-          @click="currentSection = item.key"
+          @click="switchSection(item.key)"
         >
           <span>{{ item.label }}</span>
           <small>{{ item.desc }}</small>
@@ -177,41 +177,44 @@
         <div class="search-panel">
           <div class="brand-block">
             <p>Internal Graph Navigation</p>
-            <h2>{{ internalSite?.name || '真实景点内部导航' }}</h2>
-            <span>基于 OpenStreetMap / Overpass 实时抽取景点周边内部道路、建筑和设施，构建可导航路网。</span>
+            <h2>{{ internalSite?.name || '北京邮电大学沙河校区内部导航' }}</h2>
+            <span>面向北京邮电大学沙河校区的校门、教学楼、图书馆、食堂、宿舍和生活设施，构建稳定可用的校区内部导航。</span>
           </div>
           <div class="search-grid">
             <label>
               <span>内部地图名称</span>
-              <input v-model="internalResolveForm.name" class="text-input" placeholder="如 颐和园 / 故宫博物院 / 天坛公园" />
+              <input v-model="internalResolveForm.name" class="text-input" readonly />
             </label>
             <label>
               <span>纬度</span>
-              <input v-model.number="internalResolveForm.lat" class="text-input" type="number" step="0.000001" />
+              <input v-model.number="internalResolveForm.lat" class="text-input" type="number" step="0.000001" readonly />
             </label>
             <label>
               <span>经度</span>
-              <input v-model.number="internalResolveForm.lon" class="text-input" type="number" step="0.000001" />
+              <input v-model.number="internalResolveForm.lon" class="text-input" type="number" step="0.000001" readonly />
             </label>
             <button class="primary-btn" :disabled="internalLoading" @click="resolveInternalSite">
-              {{ internalLoading ? '构建中' : '构建内部地图' }}
+              {{ internalLoading ? '加载中' : '加载校区内部地图' }}
             </button>
           </div>
           <div v-if="internalSite" class="notice" :class="{ warning: internalSite.status !== 'ready' }">
             数据状态：{{ internalSite.status }} · 节点 {{ internalQuality.nodeCount || 0 }} · 边 {{ internalQuality.edgeCount || 0 }}
-            · 设施 {{ internalQuality.facilityCount || 0 }} · 来源 {{ internalQuality.source || 'OpenStreetMap Overpass' }}
+            · 设施 {{ internalQuality.facilityCount || 0 }} · 来源 {{ internalQuality.source || 'Built-in BUPT Shahe campus graph' }}
+            <span v-if="internalQuality.sourceDetail"> · {{ internalQuality.sourceDetail }}</span>
           </div>
         </div>
 
         <section class="workspace">
-          <MapPanel
+          <InternalAmapPanel
             class="map-area"
+            :config="amapConfig"
             :nodes="internalMap.nodes || []"
-            :edges="internalMap.edges || []"
+            :facilities="internalMap.facilities || []"
             :geo-points="internalMap.geoPoints || {}"
-            :route-segments="internalRoute?.segments || []"
-            :route-path="internalRoute?.path || []"
+            :selected-node-id="internalRouteForm.targetNodeId || internalRouteForm.startNodeId"
+            :route-node-ids="internalRouteNodeIds"
             :route-geo-path="internalRoute?.geoPath || []"
+            @select="selectInternalNode"
           />
 
           <aside class="side-panel">
@@ -237,9 +240,20 @@
                 </select>
               </label>
               <label>
-                <span>途经点，用逗号分隔节点名</span>
-                <input v-model="internalRouteForm.viaText" class="text-input" placeholder="如 入口, 卫生间, 咖啡店" />
+                <span>途经点</span>
+                <select v-model="internalRouteForm.viaNodeId">
+                  <option value="">不设置途经点</option>
+                  <option v-for="node in internalViaCandidates" :key="`via-${node.id}`" :value="node.id">{{ node.name }}</option>
+                </select>
               </label>
+              <button class="ghost-btn full" :disabled="!internalRouteForm.viaNodeId" @click="addInternalViaNode">
+                添加途经点
+              </button>
+              <div v-if="internalViaNodes.length" class="selected-tags full">
+                <button v-for="node in internalViaNodes" :key="node.id" type="button" @click="removeInternalViaNode(node.id)">
+                  {{ node.name }} ×
+                </button>
+              </div>
               <label>
                 <span>策略</span>
                 <select v-model="internalRouteForm.strategy">
@@ -251,8 +265,8 @@
                 <span>交通方式</span>
                 <select v-model="internalRouteForm.mode">
                   <option value="walking">步行</option>
-                  <option value="bike">自行车</option>
-                  <option value="hybrid">混合</option>
+                  <option value="bike">自行车（仅自行车道路）</option>
+                  <option value="hybrid">混合（步行+自行车择优）</option>
                 </select>
               </label>
               <label>
@@ -682,12 +696,12 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import AmapPanel from './components/AmapPanel.vue'
 import DiaryCard from './components/DiaryCard.vue'
 import DiaryDetailModal from './components/DiaryDetailModal.vue'
-import MapPanel from './components/MapPanel.vue'
+import InternalAmapPanel from './components/InternalAmapPanel.vue'
 import { api } from './services/api'
 
 const navItems = [
   { key: 'travel', label: '宏观导航', desc: '真实地图与路线' },
-  { key: 'internal', label: '内部导航', desc: '景点内部路网' },
+  { key: 'internal', label: '内部导航', desc: '北邮沙河校区' },
   { key: 'diary', label: '日记中心', desc: '发布与管理' },
   { key: 'users', label: '用户中心', desc: '登录与资料' }
 ]
@@ -718,16 +732,17 @@ const internalNearby = ref([])
 const internalFacilityCategory = ref('')
 
 const internalResolveForm = reactive({
-  name: '颐和园',
+  name: '北京邮电大学沙河校区',
   city: '北京',
-  lat: 39.999704,
-  lon: 116.275248
+  lat: 40.15608,
+  lon: 116.28333
 })
 
 const internalRouteForm = reactive({
   startNodeId: '',
   targetNodeId: '',
-  viaText: '',
+  viaNodeId: '',
+  viaNodeIds: [],
   strategy: 'distance',
   mode: 'walking',
   algorithm: 'astar',
@@ -820,8 +835,29 @@ const myDiaries = computed(() => {
 const internalQuality = computed(() => internalSite.value?.quality || internalMap.value?.quality || {})
 const internalNamedNodes = computed(() => {
   const nodes = internalMap.value.nodes || []
-  return nodes.filter((node) => node.type !== 'junction').slice(0, 120)
+  return nodes
+    .filter((node) => node.type !== 'junction')
+    .slice(0, 160)
+    .sort((a, b) => compareInternalNodeName(a.name, b.name))
 })
+const internalViaNodes = computed(() =>
+  internalRouteForm.viaNodeIds
+    .map((id) => internalNamedNodes.value.find((node) => node.id === id))
+    .filter(Boolean)
+)
+const internalViaCandidates = computed(() =>
+  internalNamedNodes.value.filter(
+    (node) =>
+      node.id !== internalRouteForm.startNodeId &&
+      node.id !== internalRouteForm.targetNodeId &&
+      !internalRouteForm.viaNodeIds.includes(node.id)
+  )
+)
+const internalRouteNodeIds = computed(() => [
+  internalRouteForm.startNodeId,
+  ...internalRouteForm.viaNodeIds,
+  internalRouteForm.targetNodeId
+].filter(Boolean))
 const internalFacilityCategories = computed(() =>
   [...new Set((internalMap.value.facilities || []).map((facility) => facility.category).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'zh-CN'))
 )
@@ -864,6 +900,14 @@ function flash(text) {
   flash.timer = window.setTimeout(() => {
     message.value = ''
   }, 2600)
+}
+
+async function switchSection(section) {
+  currentSection.value = section
+  if (section === 'internal' && !internalSite.value && !internalLoading.value) {
+    resetInternalResolveForm()
+    await resolveInternalSite()
+  }
 }
 
 function point(place) {
@@ -920,6 +964,10 @@ function formatDuration(value) {
 
 function formatScore(value) {
   return value == null ? '暂无' : Number(value).toFixed(1)
+}
+
+function compareInternalNodeName(a, b) {
+  return a.localeCompare(b, 'zh-CN-u-co-pinyin', { numeric: true, sensitivity: 'base' })
 }
 
 function syncCurrentUserForms() {
@@ -1014,10 +1062,7 @@ function setRoutePoint(type, place) {
 
 async function enterInternalNavigation(place) {
   selectedPlace.value = place
-  internalResolveForm.name = place.name
-  internalResolveForm.city = place.cityName || city.value
-  internalResolveForm.lat = place.lat
-  internalResolveForm.lon = place.lon
+  resetInternalResolveForm()
   currentSection.value = 'internal'
   await resolveInternalSite()
 }
@@ -1036,13 +1081,13 @@ async function resolveInternalSite() {
       city: internalResolveForm.city || city.value,
       lat: Number(internalResolveForm.lat),
       lon: Number(internalResolveForm.lon),
-      source: 'amap'
+      source: 'builtin'
     })
     await loadInternalMap()
     if (internalSite.value.status === 'ready') {
-      flash(`内部地图已构建：${internalSite.value.name}`)
+      flash(`校区内部地图已加载：${internalSite.value.name}`)
     } else {
-      flash('公开内部路网数据不足，可查看质量报告或更换景点')
+      flash('校区内部地图暂不可导航，请查看数据状态')
     }
   } catch (error) {
     console.error(error)
@@ -1050,6 +1095,13 @@ async function resolveInternalSite() {
   } finally {
     internalLoading.value = false
   }
+}
+
+function resetInternalResolveForm() {
+  internalResolveForm.name = '北京邮电大学沙河校区'
+  internalResolveForm.city = '北京'
+  internalResolveForm.lat = 40.158009
+  internalResolveForm.lon = 116.290663
 }
 
 async function loadInternalMap() {
@@ -1060,11 +1112,28 @@ async function loadInternalMap() {
   const nodeIds = new Set(internalNamedNodes.value.map((node) => node.id))
   internalRouteForm.startNodeId = nodeIds.has(internalRouteForm.startNodeId) ? internalRouteForm.startNodeId : firstNamed?.id || ''
   internalRouteForm.targetNodeId = nodeIds.has(internalRouteForm.targetNodeId) ? internalRouteForm.targetNodeId : secondNamed?.id || ''
+  internalRouteForm.viaNodeIds = internalRouteForm.viaNodeIds.filter((id) => nodeIds.has(id))
+  internalRouteForm.viaNodeId = ''
 }
 
-function internalNodeByName(name) {
-  const normalized = name.trim().toLowerCase()
-  return internalNamedNodes.value.find((node) => node.name.toLowerCase().includes(normalized))
+function addInternalViaNode() {
+  if (!internalRouteForm.viaNodeId || internalRouteForm.viaNodeIds.includes(internalRouteForm.viaNodeId)) return
+  internalRouteForm.viaNodeIds.push(internalRouteForm.viaNodeId)
+  internalRouteForm.viaNodeId = ''
+}
+
+function removeInternalViaNode(nodeId) {
+  internalRouteForm.viaNodeIds = internalRouteForm.viaNodeIds.filter((id) => id !== nodeId)
+}
+
+function selectInternalNode(node) {
+  if (!node?.id) return
+  if (!internalRouteForm.startNodeId) {
+    internalRouteForm.startNodeId = node.id
+  } else {
+    internalRouteForm.targetNodeId = node.id
+  }
+  flash(`已选择校内地点：${node.name}`)
 }
 
 async function planInternalRoute() {
@@ -1074,13 +1143,9 @@ async function planInternalRoute() {
   }
   internalRouting.value = true
   try {
-    const viaIds = internalRouteForm.viaText
-      .split(/[,，、]/)
-      .map((item) => internalNodeByName(item)?.id)
-      .filter(Boolean)
     internalRoute.value = await api.internalRoute(internalSite.value.siteId, {
       startNodeId: internalRouteForm.startNodeId,
-      targetNodeIds: [...viaIds, internalRouteForm.targetNodeId],
+      targetNodeIds: [...internalRouteForm.viaNodeIds, internalRouteForm.targetNodeId],
       returnToStart: internalRouteForm.returnToStart,
       strategy: internalRouteForm.strategy,
       mode: internalRouteForm.mode,
